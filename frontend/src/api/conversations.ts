@@ -1,0 +1,122 @@
+import http from './http'
+import { useAuthStore } from '@/stores/auth'
+import type { Conversation, Message } from '@/types'
+
+export interface StreamEvent {
+  type:
+    | 'user'
+    | 'reasoning'
+    | 'delta'
+    | 'done'
+    | 'error'
+    | 'tool_call'
+    | 'tool_result'
+  message?: Message
+  content?: string
+  name?: string
+  output?: string
+}
+
+export function listConversations(search?: string) {
+  return http
+    .get<Conversation[]>('/conversations', {
+      params: search ? { search } : {},
+    })
+    .then((r) => r.data)
+}
+
+export function getConversation(id: number) {
+  return http.get<Conversation>(`/conversations/${id}`).then((r) => r.data)
+}
+
+export function createConversation(payload: {
+  title?: string
+  workspace_id?: number
+  model?: string
+  reasoning_level?: string
+}) {
+  return http.post<Conversation>('/conversations', payload).then((r) => r.data)
+}
+
+export function updateConversation(
+  id: number,
+  payload: {
+    title?: string
+    workspace_id?: number
+    model?: string
+    reasoning_level?: string
+  },
+) {
+  return http
+    .patch<Conversation>(`/conversations/${id}`, payload)
+    .then((r) => r.data)
+}
+
+export function copyConversation(id: number, workspace_id?: number) {
+  return http
+    .post<Conversation>(`/conversations/${id}/copy`, { workspace_id })
+    .then((r) => r.data)
+}
+
+export function deleteConversation(id: number) {
+  return http.delete(`/conversations/${id}`).then((r) => r.data)
+}
+
+async function streamSse(
+  path: string,
+  body: unknown,
+  onEvent: (event: StreamEvent) => void,
+) {
+  const auth = useAuthStore()
+  const base = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
+  const resp = await fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${auth.token}`,
+    },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status}`)
+  }
+  const reader = resp.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const chunks = buffer.split('\n\n')
+    buffer = chunks.pop() ?? ''
+    for (const chunk of chunks) {
+      const line = chunk.split('\n').find((l) => l.startsWith('data: '))
+      if (!line) continue
+      try {
+        onEvent(JSON.parse(line.slice(6)) as StreamEvent)
+      } catch {
+        // 忽略解析失败
+      }
+    }
+  }
+}
+
+export function streamMessage(
+  id: number,
+  content: string,
+  onEvent: (event: StreamEvent) => void,
+) {
+  return streamSse(
+    `/conversations/${id}/messages`,
+    { role: 'user', content },
+    onEvent,
+  )
+}
+
+export function streamChat(
+  id: number,
+  content: string,
+  onEvent: (event: StreamEvent) => void,
+) {
+  return streamSse(`/conversations/${id}/chat`, { content }, onEvent)
+}

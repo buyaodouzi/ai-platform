@@ -1,0 +1,214 @@
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+
+from app.api.deps import DbSession, get_current_active_user
+from app.crud import conversation as conversation_crud
+from app.models.message import Message
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.schemas.conversation import (
+    ConversationCreate,
+    ConversationDetail,
+    ConversationOut,
+    ConversationUpdate,
+    MessageCreate,
+    MessageOut,
+)
+from app.services import llm
+
+router = APIRouter()
+
+
+def _sse(obj: dict) -> str:
+    return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+
+async def _default_workspace_id(db: DbSession) -> int:
+    result = await db.execute(
+        select(Workspace).order_by(Workspace.id).limit(1)
+    )
+    ws = result.scalar_one_or_none()
+    if ws is None:
+        raise HTTPException(status_code=500, detail="无可用工作区")
+    return ws.id
+
+
+@router.get("", response_model=list[ConversationOut])
+async def list_conversations(
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+    search: str | None = None,
+) -> list[ConversationOut]:
+    if search:
+        return await conversation_crud.search(
+            db, user_id=current_user.id, keyword=search
+        )
+    return await conversation_crud.list_by_user(db, user_id=current_user.id)
+
+
+@router.post(
+    "", response_model=ConversationOut, status_code=status.HTTP_201_CREATED
+)
+async def create_conversation(
+    payload: ConversationCreate,
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+) -> ConversationOut:
+    workspace_id = payload.workspace_id or await _default_workspace_id(db)
+    conv = await conversation_crud.create(
+        db,
+        obj_in={
+            "user_id": current_user.id,
+            "title": payload.title or "新对话",
+            "workspace_id": workspace_id,
+            "model": payload.model,
+            "reasoning_level": payload.reasoning_level,
+        },
+    )
+    return await conversation_crud.get_with_relations(db, conv.id)
+
+
+@router.get("/{conversation_id}", response_model=ConversationDetail)
+async def get_conversation(
+    conversation_id: int,
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+) -> ConversationDetail:
+    obj = await conversation_crud.get_with_messages(db, conversation_id)
+    if obj is None or obj.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return obj
+
+
+@router.patch("/{conversation_id}", response_model=ConversationOut)
+async def update_conversation(
+    conversation_id: int,
+    payload: ConversationUpdate,
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+) -> ConversationOut:
+    obj = await conversation_crud.get(db, conversation_id)
+    if obj is None or obj.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    await conversation_crud.update(
+        db, obj=obj, obj_in=payload.model_dump(exclude_unset=True)
+    )
+    return await conversation_crud.get_with_relations(db, conversation_id)
+
+
+@router.post(
+    "/{conversation_id}/copy",
+    response_model=ConversationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def copy_conversation(
+    conversation_id: int,
+    payload: ConversationUpdate,
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+) -> ConversationOut:
+    obj = await conversation_crud.get(db, conversation_id)
+    if obj is None or obj.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return await conversation_crud.copy(
+        db,
+        conversation_id=conversation_id,
+        workspace_id=payload.workspace_id,
+    )
+
+
+@router.post("/{conversation_id}/messages")
+async def add_message(
+    conversation_id: int,
+    payload: MessageCreate,
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+) -> StreamingResponse:
+    conv = await conversation_crud.get(db, conversation_id)
+    if conv is None or conv.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    # 存储用户消息
+    user_msg = await conversation_crud.add_message(
+        db,
+        conversation_id=conversation_id,
+        obj_in={"role": "user", "content": payload.content},
+    )
+
+    # 取完整历史
+    result = await db.execute(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.created_at)
+    )
+    history = [
+        {"role": m.role, "content": m.content}
+        for m in result.scalars().all()
+    ]
+
+    async def gen():
+        # 1. 回传用户消息
+        yield _sse(
+            {
+                "type": "user",
+                "message": MessageOut.model_validate(user_msg).model_dump(
+                    mode="json"
+                ),
+            }
+        )
+        # 2. 流式：思考过程 + 最终回答
+        reasoning_parts: list[str] = []
+        answer_parts: list[str] = []
+        error: str | None = None
+        try:
+            async for kind, text in llm.chat_stream(
+                model=conv.model,
+                messages=history,
+                reasoning_level=conv.reasoning_level,
+            ):
+                if kind == "reasoning":
+                    reasoning_parts.append(text)
+                    yield _sse({"type": "reasoning", "content": text})
+                else:
+                    answer_parts.append(text)
+                    yield _sse({"type": "delta", "content": text})
+        except Exception as exc:  # noqa: BLE001
+            error = f"模型调用失败：{exc}"
+            yield _sse({"type": "error", "content": error})
+        # 3. 存储助手消息并回传
+        full_answer = "".join(answer_parts) or error or ""
+        full_reasoning = "".join(reasoning_parts)
+        assistant_msg = await conversation_crud.add_message(
+            db,
+            conversation_id=conversation_id,
+            obj_in={
+                "role": "assistant",
+                "content": full_answer,
+                "reasoning_content": full_reasoning,
+            },
+        )
+        yield _sse(
+            {
+                "type": "done",
+                "message": MessageOut.model_validate(assistant_msg).model_dump(
+                    mode="json"
+                ),
+            }
+        )
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(
+    conversation_id: int,
+    db: DbSession,
+    current_user: User = Depends(get_current_active_user),
+) -> None:
+    obj = await conversation_crud.get(db, conversation_id)
+    if obj is None or obj.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    await conversation_crud.delete(db, obj=obj)

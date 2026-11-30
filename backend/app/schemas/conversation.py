@@ -1,0 +1,64 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+MessageRole = Literal["system", "user", "assistant"]
+
+DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_REASONING_LEVEL = "medium"
+
+
+class MessageBase(BaseModel):
+    role: MessageRole
+    content: str
+
+
+class MessageCreate(MessageBase):
+    pass
+
+
+class MessageOut(MessageBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    conversation_id: int
+    reasoning_content: str | None = None
+    created_at: datetime
+
+
+class ConversationCreate(BaseModel):
+    title: str | None = None
+    workspace_id: int | None = None
+    model: str = DEFAULT_MODEL
+    reasoning_level: str = DEFAULT_REASONING_LEVEL
+
+
+class ConversationUpdate(BaseModel):
+    title: str | None = None
+    workspace_id: int | None = None
+    model: str | None = None
+    reasoning_level: str | None = None
+
+
+class ConversationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    user_id: int
+    workspace_id: int | None
+    workspace_name: str | None = None
+    model: str
+    reasoning_level: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationDetail(ConversationOut):
+    messages: list[MessageOut] = []
+
+
+class MessageReply(BaseModel):
+    user_message: MessageOut
+    assistant_message: MessageOut | None = None

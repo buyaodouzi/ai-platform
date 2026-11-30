@@ -1,0 +1,123 @@
+export const MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const
+
+export const REASONING_LEVELS = [
+  { value: 'low', label: '快速' },
+  { value: 'medium', label: '均衡' },
+  { value: 'high', label: '深度' },
+] as const
+
+export interface Token {
+  access_token: string
+  token_type: string
+}
+
+export interface LoginRequest {
+  username: string
+  password: string
+}
+
+export interface RegisterRequest {
+  email: string
+  username: string
+  password: string
+}
+
+export interface User {
+  id: number
+  email: string
+  username: string
+  is_active: boolean
+  is_superuser: boolean
+  created_at: string
+}
+
+export interface Workspace {
+  id: number
+  name: string
+  created_at: string
+  updated_at: string
+}
+
+export interface Agent {
+  id: number
+  name: string
+  description?: string | null
+  model: string
+  system_prompt?: string | null
+  temperature: number
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface Skill {
+  id: number
+  name: string
+  description: string
+  version: string
+  author: string
+  category: string
+  tags: string[]
+  installed: boolean
+  enabled: boolean
+}
+
+export interface Mcp {
+  id: number
+  name: string
+  description: string
+  version: string
+  author: string
+  category: string
+  tags: string[]
+  installed: boolean
+  enabled: boolean
+}
+
+export interface Plugin {
+  id: number
+  name: string
+  description: string
+  version: string
+  author: string
+  category: string
+  tags: string[]
+  installed: boolean
+  enabled: boolean
+}
+
+export type MessageRole = 'system' | 'user' | 'assistant'
+
+export interface ToolCall {
+  name: string
+  output?: string
+}
+
+export interface Message {
+  id: number
+  conversation_id: number
+  role: MessageRole
+  content: string
+  reasoning_content?: string | null
+  elapsed_ms?: number
+  tool_calls?: ToolCall[]
+  created_at: string
+}
+
+export interface Conversation {
+  id: number
+  title: string
+  user_id: number
+  workspace_id: number | null
+  workspace_name?: string | null
+  model: string
+  reasoning_level: string
+  created_at: string
+  updated_at: string
+  messages?: Message[]
+}
+
+export interface MessageReply {
+  user_message: Message
+  assistant_message: Message | null
+}

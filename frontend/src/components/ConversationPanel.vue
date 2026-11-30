@@ -1,0 +1,417 @@
+<template>
+  <div class="conversation-panel">
+    <!-- 上：会话标题 -->
+    <div class="panel-header">
+      <span class="panel-title" :title="currentTitle">{{ currentTitle }}</span>
+    </div>
+
+    <!-- 中：会话内容展示区 -->
+    <div class="message-area">
+      <div v-if="store.messages.length === 0" class="empty">开始新的对话吧</div>
+      <div
+        v-for="m in store.messages"
+        :key="m.id"
+        class="message"
+        :class="m.role"
+      >
+        <div class="bubble">
+          <!-- 思考过程（可折叠） -->
+          <div
+            v-if="m.role === 'assistant' && m.reasoning_content"
+            class="reasoning"
+          >
+            <div class="reasoning-header" @click="toggleReasoning(m.id)">
+              <el-icon class="reasoning-arrow">
+                <ArrowDown v-if="!isReasoningExpanded(m.id)" />
+                <ArrowUp v-else />
+              </el-icon>
+              <span>{{ m.content ? '思考过程' : '思考中…' }}</span>
+            </div>
+            <div v-if="isReasoningExpanded(m.id)" class="reasoning-body">
+              {{ m.reasoning_content }}
+            </div>
+          </div>
+
+          <!-- 工具调用过程（Agent 模式） -->
+          <div
+            v-if="m.role === 'assistant' && m.tool_calls?.length"
+            class="tool-calls"
+          >
+            <div v-for="(tc, i) in m.tool_calls" :key="i" class="tool-call">
+              <div class="tool-call-name">🔧 调用工具：{{ tc.name }}</div>
+              <div v-if="tc.output" class="tool-call-output">{{ tc.output }}</div>
+              <div v-else class="tool-call-output pending">执行中…</div>
+            </div>
+          </div>
+
+          <!-- 最终回答 -->
+          <div class="bubble-content">{{ m.content }}</div>
+
+          <!-- 用时 -->
+          <div v-if="m.elapsed_ms" class="elapsed">
+            用时 {{ formatElapsed(m.elapsed_ms) }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 下：输入框（含工具栏） -->
+    <div class="input-box">
+      <el-input
+        v-model="draft"
+        class="input-textarea"
+        type="textarea"
+        :rows="3"
+        resize="none"
+        placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+        @keydown.enter.exact.prevent="onSend"
+      />
+      <div class="input-toolbar">
+        <div class="toolbar-left">
+          <!-- 添加图标（功能暂定） -->
+          <el-tooltip content="添加（暂未开放）" placement="top">
+            <el-button class="tool-btn" text @click="onAdd">
+              <el-icon><Plus /></el-icon>
+            </el-button>
+          </el-tooltip>
+
+          <!-- 工作区（只读显示） -->
+          <span class="workspace-display">{{ currentWorkspaceName }}</span>
+
+          <!-- 大模型选择 -->
+          <el-select
+            v-model="modelId"
+            size="small"
+            placeholder="模型"
+            class="tool-select"
+            @change="onModelChange"
+          >
+            <el-option v-for="m in MODELS" :key="m" :label="m" :value="m" />
+          </el-select>
+
+          <!-- 思考深度选择 -->
+          <el-select
+            v-model="reasoningLevel"
+            size="small"
+            placeholder="思考深度"
+            class="reasoning-select"
+            @change="onReasoningChange"
+          >
+            <el-option
+              v-for="r in REASONING_LEVELS"
+              :key="r.value"
+              :label="r.label"
+              :value="r.value"
+            />
+          </el-select>
+        </div>
+
+        <!-- 发送图标 -->
+        <el-button
+          class="send-btn"
+          type="primary"
+          circle
+          :loading="sending"
+          @click="onSend"
+        >
+          <el-icon><Promotion /></el-icon>
+        </el-button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import {
+  ArrowDown,
+  ArrowUp,
+  Plus,
+  Promotion,
+} from '@element-plus/icons-vue'
+
+import { updateConversation } from '@/api/conversations'
+import { useConversationStore } from '@/stores/conversation'
+import { MODELS, REASONING_LEVELS } from '@/types'
+
+const store = useConversationStore()
+
+const draft = ref('')
+const sending = ref(false)
+
+const currentTitle = computed(() => store.current?.title || '新对话')
+const currentWorkspaceName = computed(
+  () => store.current?.workspace_name || '未分组',
+)
+
+const modelId = ref<string>(MODELS[0])
+const reasoningLevel = ref<string>('medium')
+
+watch(
+  () => store.current?.model,
+  (m) => {
+    if (m) modelId.value = m
+  },
+)
+watch(
+  () => store.current?.reasoning_level,
+  (r) => {
+    if (r) reasoningLevel.value = r
+  },
+)
+
+// ---- 思考过程折叠状态 ----
+const expandedReasoning = ref<Set<number>>(new Set())
+
+function toggleReasoning(id: number) {
+  if (expandedReasoning.value.has(id)) {
+    expandedReasoning.value.delete(id)
+  } else {
+    expandedReasoning.value.add(id)
+  }
+}
+
+function isReasoningExpanded(id: number) {
+  return expandedReasoning.value.has(id)
+}
+
+function formatElapsed(ms: number) {
+  if (ms < 1000) return `${ms}ms`
+  const s = ms / 1000
+  if (s < 60) return `${s.toFixed(1)}s`
+  const m = Math.floor(s / 60)
+  return `${m}分${Math.round(s % 60)}秒`
+}
+
+function onAdd() {
+  ElMessage.info('添加功能暂未开放')
+}
+
+async function onModelChange(val: string) {
+  const conv = store.current
+  if (conv && conv.model !== val) {
+    await updateConversation(conv.id, { model: val })
+    conv.model = val
+  }
+}
+
+async function onReasoningChange(val: string) {
+  const conv = store.current
+  if (conv && conv.reasoning_level !== val) {
+    await updateConversation(conv.id, { reasoning_level: val })
+    conv.reasoning_level = val
+  }
+}
+
+async function onSend() {
+  if (!draft.value.trim()) return
+  sending.value = true
+  try {
+    await store.send(draft.value.trim())
+    draft.value = ''
+  } finally {
+    sending.value = false
+  }
+}
+
+onMounted(async () => {
+  await store.loadAll()
+  await store.loadInitialConversation()
+})
+</script>
+
+<style scoped>
+.conversation-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+/* 上：标题 */
+.panel-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--el-border-color-light);
+  box-sizing: border-box;
+}
+.panel-title {
+  font-weight: 600;
+  font-size: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-right: 8px;
+}
+
+/* 中：内容 */
+.message-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+.empty {
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  margin-top: 24px;
+  font-size: 13px;
+}
+.message {
+  display: flex;
+  margin-bottom: 12px;
+}
+.message.user {
+  justify-content: flex-end;
+}
+.bubble {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  word-break: break-word;
+}
+.message.user .bubble {
+  background: var(--el-color-primary);
+  color: #fff;
+}
+.message.assistant .bubble {
+  background: var(--el-fill-color);
+}
+.bubble-content {
+  white-space: pre-wrap;
+}
+
+/* 工具调用 */
+.tool-calls {
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tool-call {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--el-bg-color);
+  font-size: 12px;
+}
+.tool-call-name {
+  color: var(--el-color-primary);
+  font-weight: 500;
+}
+.tool-call-output {
+  margin-top: 2px;
+  color: var(--el-text-color-regular);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.tool-call-output.pending {
+  color: var(--el-text-color-placeholder);
+}
+
+/* 思考过程 */
+.reasoning {
+  margin-bottom: 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.reasoning-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.reasoning-header:hover {
+  background: var(--el-fill-color-light);
+}
+.reasoning-arrow {
+  font-size: 12px;
+}
+.reasoning-body {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: pre-wrap;
+  border-top: 1px solid var(--el-border-color-lighter);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.elapsed {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+}
+
+/* 下：输入框 */
+.input-box {
+  flex-shrink: 0;
+  margin: 0 12px 12px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  padding: 8px;
+  transition: border-color 0.2s;
+}
+.input-box:focus-within {
+  border-color: var(--el-color-primary);
+}
+.input-textarea :deep(.el-textarea__inner) {
+  border: none;
+  box-shadow: none;
+  padding: 2px 4px;
+  background: transparent;
+  resize: none;
+}
+.input-textarea :deep(.el-textarea__inner:focus) {
+  box-shadow: none;
+}
+.input-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  gap: 8px;
+}
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.tool-btn {
+  padding: 4px;
+  font-size: 18px;
+}
+.workspace-display {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 84px;
+}
+.tool-select {
+  width: 136px;
+}
+.reasoning-select {
+  width: 65px;
+}
+.send-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+</style>
