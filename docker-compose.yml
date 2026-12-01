@@ -39,6 +39,10 @@ services:
       QDRANT_HOST: qdrant
       QDRANT_PORT: "6333"
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      # 转发到管理后台（生产：共享网络容器名；本地开发在 .env 覆盖为 host.docker.internal）
+      AGENT_KB_BASE_URL: ${AGENT_KB_BASE_URL:-http://agent-kb-backend:8001/api/v1}
+      KB_SERVICE_API_KEY: ${KB_SERVICE_API_KEY:-}
+      KB_TOOLS_URL: ${KB_TOOLS_URL:-http://agent-kb-backend:8001/api/v1/tools}
       # 强制 watchfiles 用轮询（Windows/WSL2 挂载卷下 inotify 不可靠）
       WATCHFILES_FORCE_POLLING: "true"
     ports:
@@ -46,6 +50,9 @@ services:
     volumes:
       - ./backend:/app
     command: sh -c "python -m scripts.init_db && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    networks:
+      - default
+      - harness-net
     depends_on:
       mysql:
         condition: service_healthy
@@ -78,7 +85,15 @@ services:
       - "${QDRANT_PORT:-6333}:6333"
     volumes:
       - qdrant_data:/qdrant/storage
+    networks:
+      - default
+      - harness-net
 
 volumes:
   mysql_data:
   qdrant_data:
+
+networks:
+  # 与 agent-knowledge-base 共享的跨项目网络（首次部署前需：docker network create harness-net）
+  harness-net:
+    external: true
