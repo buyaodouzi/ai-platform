@@ -36,8 +36,27 @@ def _build_llm() -> ChatOpenAI:
     )
 
 
+def _active_tools() -> list:
+    """从管理后台读启用的工具 code，过滤硬编码工具。"""
+    import os
+
+    import httpx
+
+    url = os.getenv("KB_TOOLS_URL", "http://host.docker.internal:8001/api/v1/tools")
+    key = os.getenv("KB_SERVICE_API_KEY", "kb-internal-9f8e7d6c5b4a")
+    try:
+        resp = httpx.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=10)
+        if resp.status_code == 200:
+            codes = {t.get("code") for t in resp.json()}
+            return [t for t in TOOLS if t.name in codes]
+    except Exception:
+        pass
+    return list(TOOLS)  # 失败回退：全部启用
+
+
 def build_agent():
-    llm = _build_llm().bind_tools(TOOLS)
+    tools = _active_tools()
+    llm = _build_llm().bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
         # 调用已绑定工具的 LLM，产出新的 AI 消息（可能含 tool_calls）
@@ -46,7 +65,7 @@ def build_agent():
 
     builder = StateGraph(AgentState)
     builder.add_node("agent", agent_node)
-    builder.add_node("tools", ToolNode(TOOLS))
+    builder.add_node("tools", ToolNode(tools))
     builder.add_edge(START, "agent")
     # agent 之后：LLM 决定调工具 → tools，否则 → END
     builder.add_conditional_edges("agent", tools_condition)
