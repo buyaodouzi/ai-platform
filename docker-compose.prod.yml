@@ -1,0 +1,83 @@
+# ===== 生产部署 compose =====
+# 配合 GitHub Actions CI/CD：镜像从 ACR 拉取，不本地构建、不挂载代码
+# 用法：docker compose -f docker-compose.prod.yml up -d
+# 需在服务器 .env 配置 ACR_REGISTRY / ACR_NAMESPACE 及密码密钥
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ai-platform-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-ai_platform}
+      MYSQL_USER: ${MYSQL_USER:-ai_platform}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    # 生产不映射公网端口，仅容器网络内访问
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ${ACR_REGISTRY}/${ACR_NAMESPACE}/ai-platform-backend:latest
+    container_name: ai-platform-backend
+    restart: unless-stopped
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${MYSQL_USER:-ai_platform}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      DB_NAME: ${MYSQL_DATABASE:-ai_platform}
+      SECRET_KEY: ${SECRET_KEY}
+      DEBUG: "false"
+      CORS_ORIGINS: ${CORS_ORIGINS:-["https://ai.example.com"]}
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      AGENT_KB_BASE_URL: ${AGENT_KB_BASE_URL:-http://agent-kb-backend:8001/api/v1}
+      KB_SERVICE_API_KEY: ${KB_SERVICE_API_KEY}
+      KB_TOOLS_URL: ${KB_TOOLS_URL:-http://agent-kb-backend:8001/api/v1/tools}
+    # 生产不映射公网端口，由 Nginx 反代
+    command: sh -c "python -m scripts.init_db && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    networks:
+      - default
+      - harness-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+  frontend:
+    image: ${ACR_REGISTRY}/${ACR_NAMESPACE}/ai-platform-frontend:latest
+    container_name: ai-platform-frontend
+    restart: unless-stopped
+    # 生产不映射公网端口，由 Nginx 反代
+    depends_on:
+      - backend
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ai-platform-qdrant
+    restart: unless-stopped
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - default
+      - harness-net
+
+volumes:
+  mysql_data:
+  qdrant_data:
+
+networks:
+  harness-net:
+    external: true
