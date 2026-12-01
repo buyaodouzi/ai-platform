@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { listSkills } from '@/api/catalog'
+import { skillsApi } from '@/api/catalog'
 import type { Skill } from '@/types'
 
 export const useSkillStore = defineStore('skill', () => {
@@ -9,17 +9,7 @@ export const useSkillStore = defineStore('skill', () => {
   const loaded = ref(false)
 
   async function loadSkills() {
-    const items = await listSkills()
-    // 保留本地安装/启用状态（刷新后重新合并）
-    const prevMap = new Map(skills.value.map((s) => [s.id, s]))
-    skills.value = items.map((s) => {
-      const prev = prevMap.get(s.id)
-      return {
-        ...s,
-        installed: prev?.installed ?? false,
-        enabled: prev?.enabled ?? false,
-      }
-    })
+    skills.value = await skillsApi.list()
     loaded.value = true
   }
 
@@ -29,12 +19,14 @@ export const useSkillStore = defineStore('skill', () => {
     return skills.value.find((s) => s.id === id)
   }
 
-  function toggleEnabled(id: number) {
+  async function toggleEnabled(id: number) {
+    await skillsApi.toggle(id)
     const s = skills.value.find((x) => x.id === id)
     if (s) s.enabled = !s.enabled
   }
 
-  function install(id: number) {
+  async function install(id: number) {
+    await skillsApi.install(id)
     const s = skills.value.find((x) => x.id === id)
     if (s) {
       s.installed = true
@@ -42,7 +34,8 @@ export const useSkillStore = defineStore('skill', () => {
     }
   }
 
-  function uninstall(id: number) {
+  async function uninstall(id: number) {
+    await skillsApi.uninstall(id)
     const s = skills.value.find((x) => x.id === id)
     if (s) {
       s.installed = false

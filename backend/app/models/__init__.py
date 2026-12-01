@@ -5,6 +5,7 @@ from app.models.conversation import Conversation
 from app.models.document import Document, DocumentChunk
 from app.models.message import Message
 from app.models.user import User
+from app.models.user_config import UserMcp, UserPlugin, UserSkill
 from app.models.workspace import Workspace
 
 __all__ = [
@@ -14,5 +15,8 @@ __all__ = [
     "DocumentChunk",
     "Message",
     "User",
+    "UserMcp",
+    "UserPlugin",
+    "UserSkill",
     "Workspace",
 ]

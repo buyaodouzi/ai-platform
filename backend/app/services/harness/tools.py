@@ -54,6 +54,8 @@ def calculator(expression: str) -> str:
 KB_RETRIEVE_URL = os.getenv(
     "KB_RETRIEVE_URL", "http://host.docker.internal:8001/api/v1/retrieve"
 )
+KB_SERVICE_API_KEY = os.getenv("KB_SERVICE_API_KEY", "kb-internal-9f8e7d6c5b4a")
+_AUTH_HEADERS = {"Authorization": f"Bearer {KB_SERVICE_API_KEY}"}
 
 
 @tool
@@ -61,7 +63,7 @@ def kb_search(query: str) -> str:
     """在知识库文档中检索与查询相关的内容。输入检索查询文本，返回相关文档片段及出处。"""
     try:
         resp = httpx.post(
-            KB_RETRIEVE_URL, json={"query": query, "top_k": 5}, timeout=60.0
+            KB_RETRIEVE_URL, json={"query": query, "top_k": 5}, timeout=60.0, headers=_AUTH_HEADERS
         )
         resp.raise_for_status()
         chunks = resp.json().get("chunks", [])

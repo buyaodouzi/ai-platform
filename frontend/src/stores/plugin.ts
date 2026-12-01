@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { listPlugins } from '@/api/catalog'
+import { pluginsApi } from '@/api/catalog'
 import type { Plugin } from '@/types'
 
 export const usePluginStore = defineStore('plugin', () => {
@@ -9,16 +9,7 @@ export const usePluginStore = defineStore('plugin', () => {
   const loaded = ref(false)
 
   async function loadPlugins() {
-    const items = await listPlugins()
-    const prevMap = new Map(plugins.value.map((p) => [p.id, p]))
-    plugins.value = items.map((p) => {
-      const prev = prevMap.get(p.id)
-      return {
-        ...p,
-        installed: prev?.installed ?? false,
-        enabled: prev?.enabled ?? false,
-      }
-    })
+    plugins.value = await pluginsApi.list()
     loaded.value = true
   }
 
@@ -28,12 +19,14 @@ export const usePluginStore = defineStore('plugin', () => {
     return plugins.value.find((p) => p.id === id)
   }
 
-  function toggleEnabled(id: number) {
+  async function toggleEnabled(id: number) {
+    await pluginsApi.toggle(id)
     const p = plugins.value.find((x) => x.id === id)
     if (p) p.enabled = !p.enabled
   }
 
-  function install(id: number) {
+  async function install(id: number) {
+    await pluginsApi.install(id)
     const p = plugins.value.find((x) => x.id === id)
     if (p) {
       p.installed = true
@@ -41,7 +34,8 @@ export const usePluginStore = defineStore('plugin', () => {
     }
   }
 
-  function uninstall(id: number) {
+  async function uninstall(id: number) {
+    await pluginsApi.uninstall(id)
     const p = plugins.value.find((x) => x.id === id)
     if (p) {
       p.installed = false

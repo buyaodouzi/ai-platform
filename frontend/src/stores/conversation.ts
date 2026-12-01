@@ -11,7 +11,21 @@ import {
   updateConversation,
 } from '@/api/conversations'
 import { listWorkspaces } from '@/api/workspaces'
-import type { Conversation, Message, Workspace } from '@/types'
+import type { Citation, Conversation, Message, Workspace } from '@/types'
+
+function parseCitations(output: string): Citation[] {
+  const citations: Citation[] = []
+  const regex = /【(\d+)】《([^》]+)》：([\s\S]*?)(?=【\d+】|$)/g
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(output))) {
+    citations.push({
+      index: Number(m[1]),
+      document_name: m[2],
+      content: m[3].trim(),
+    })
+  }
+  return citations
+}
 
 export const useConversationStore = defineStore('conversation', () => {
   const conversations = ref<Conversation[]>([])
@@ -132,7 +146,13 @@ export const useConversationStore = defineStore('conversation', () => {
       } else if (event.type === 'tool_result') {
         const msg = messages.value[assistantIdx]
         const calls = msg.tool_calls ?? []
-        if (calls.length > 0) calls[calls.length - 1].output = event.output
+        if (calls.length > 0) {
+          const last = calls[calls.length - 1]
+          last.output = event.output
+          if (last.name === 'kb_search') {
+            last.citations = parseCitations(event.output ?? '')
+          }
+        }
       } else if (event.type === 'done') {
         if (event.message) {
           // 后端消息不含 tool_calls（不落库），保留流式期间积累的记录

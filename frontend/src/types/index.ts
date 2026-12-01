@@ -94,9 +94,16 @@ export interface Document {
 
 export type MessageRole = 'system' | 'user' | 'assistant'
 
+export interface Citation {
+  index: number
+  document_name: string
+  content: string
+}
+
 export interface ToolCall {
   name: string
   output?: string
+  citations?: Citation[]
 }
 
 export interface Message {

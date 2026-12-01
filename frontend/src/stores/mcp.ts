@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
-import { listMcps } from '@/api/catalog'
+import { mcpsApi } from '@/api/catalog'
 import type { Mcp } from '@/types'
 
 export const useMcpStore = defineStore('mcp', () => {
@@ -9,16 +9,7 @@ export const useMcpStore = defineStore('mcp', () => {
   const loaded = ref(false)
 
   async function loadMcps() {
-    const items = await listMcps()
-    const prevMap = new Map(mcps.value.map((m) => [m.id, m]))
-    mcps.value = items.map((m) => {
-      const prev = prevMap.get(m.id)
-      return {
-        ...m,
-        installed: prev?.installed ?? false,
-        enabled: prev?.enabled ?? false,
-      }
-    })
+    mcps.value = await mcpsApi.list()
     loaded.value = true
   }
 
@@ -28,12 +19,14 @@ export const useMcpStore = defineStore('mcp', () => {
     return mcps.value.find((m) => m.id === id)
   }
 
-  function toggleEnabled(id: number) {
+  async function toggleEnabled(id: number) {
+    await mcpsApi.toggle(id)
     const m = mcps.value.find((x) => x.id === id)
     if (m) m.enabled = !m.enabled
   }
 
-  function install(id: number) {
+  async function install(id: number) {
+    await mcpsApi.install(id)
     const m = mcps.value.find((x) => x.id === id)
     if (m) {
       m.installed = true
@@ -41,7 +34,8 @@ export const useMcpStore = defineStore('mcp', () => {
     }
   }
 
-  function uninstall(id: number) {
+  async function uninstall(id: number) {
+    await mcpsApi.uninstall(id)
     const m = mcps.value.find((x) => x.id === id)
     if (m) {
       m.installed = false

@@ -39,7 +39,13 @@
           >
             <div v-for="(tc, i) in m.tool_calls" :key="i" class="tool-call">
               <div class="tool-call-name">🔧 调用工具：{{ tc.name }}</div>
-              <div v-if="tc.output" class="tool-call-output">{{ tc.output }}</div>
+              <div v-if="tc.citations?.length" class="citations">
+                <div v-for="c in tc.citations" :key="c.index" class="citation">
+                  <div class="citation-doc">📄 {{ c.document_name }}</div>
+                  <div class="citation-content">{{ c.content }}</div>
+                </div>
+              </div>
+              <div v-else-if="tc.output" class="tool-call-output">{{ tc.output }}</div>
               <div v-else class="tool-call-output pending">执行中…</div>
             </div>
           </div>
@@ -313,6 +319,30 @@ onMounted(async () => {
 }
 .tool-call-output.pending {
   color: var(--el-text-color-placeholder);
+}
+.citations {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.citation {
+  border-left: 3px solid var(--el-color-primary);
+  padding: 6px 10px;
+  background: var(--el-bg-color);
+  border-radius: 4px;
+}
+.citation-doc {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--el-color-primary);
+  margin-bottom: 2px;
+}
+.citation-content {
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 /* 思考过程 */

@@ -17,6 +17,8 @@ router = APIRouter()
 AGENT_KB_BASE = os.getenv(
     "AGENT_KB_BASE_URL", "http://host.docker.internal:8001/api/v1"
 )
+KB_SERVICE_API_KEY = os.getenv("KB_SERVICE_API_KEY", "kb-internal-9f8e7d6c5b4a")
+_AUTH_HEADERS = {"Authorization": f"Bearer {KB_SERVICE_API_KEY}"}
 
 
 def _raise_on_error(resp: httpx.Response) -> None:
@@ -29,7 +31,7 @@ async def list_documents(
     current_user: User = Depends(get_current_active_user),
 ):
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.get(f"{AGENT_KB_BASE}/documents")
+        resp = await client.get(f"{AGENT_KB_BASE}/documents", headers=_AUTH_HEADERS)
     _raise_on_error(resp)
     return resp.json()
 
@@ -50,7 +52,7 @@ async def upload_document(
     }
     data = {"description": description} if description else None
     async with httpx.AsyncClient(timeout=300) as client:
-        resp = await client.post(f"{AGENT_KB_BASE}/documents", files=files, data=data)
+        resp = await client.post(f"{AGENT_KB_BASE}/documents", files=files, data=data, headers=_AUTH_HEADERS)
     _raise_on_error(resp)
     return resp.json()
 
@@ -61,6 +63,6 @@ async def delete_document(
     current_user: User = Depends(get_current_active_user),
 ):
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.delete(f"{AGENT_KB_BASE}/documents/{document_id}")
+        resp = await client.delete(f"{AGENT_KB_BASE}/documents/{document_id}", headers=_AUTH_HEADERS)
     _raise_on_error(resp)
     return None
