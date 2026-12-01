@@ -36,6 +36,9 @@ services:
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       DEBUG: "false"
       CORS_ORIGINS: '["http://localhost","http://127.0.0.1"]'
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       # 强制 watchfiles 用轮询（Windows/WSL2 挂载卷下 inotify 不可靠）
       WATCHFILES_FORCE_POLLING: "true"
     ports:
@@ -46,6 +49,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      qdrant:
+        condition: service_started
 
   frontend:
     build: ./frontend
@@ -65,5 +70,15 @@ services:
     depends_on:
       - mysql
 
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: ai-platform-qdrant
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+
 volumes:
   mysql_data:
+  qdrant_data:

@@ -53,11 +53,9 @@ export interface Agent {
 export interface Skill {
   id: number
   name: string
-  description: string
+  description: string | null
   version: string
-  author: string
-  category: string
-  tags: string[]
+  status: string
   installed: boolean
   enabled: boolean
 }
@@ -65,11 +63,9 @@ export interface Skill {
 export interface Mcp {
   id: number
   name: string
-  description: string
+  description: string | null
   version: string
-  author: string
-  category: string
-  tags: string[]
+  status: string
   installed: boolean
   enabled: boolean
 }
@@ -77,13 +73,23 @@ export interface Mcp {
 export interface Plugin {
   id: number
   name: string
-  description: string
+  description: string | null
   version: string
-  author: string
-  category: string
-  tags: string[]
+  status: string
   installed: boolean
   enabled: boolean
+}
+
+export interface Document {
+  id: number
+  name: string
+  ext: string | null
+  size: number | null
+  status: string
+  chunk_count: number
+  owner_id: number
+  uploader_name: string | null
+  created_at: string
 }
 
 export type MessageRole = 'system' | 'user' | 'assistant'

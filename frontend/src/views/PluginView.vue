@@ -74,12 +74,15 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { usePluginStore } from '@/stores/plugin'
 
 const store = usePluginStore()
 const router = useRouter()
+
+onMounted(() => store.loadPlugins())
 
 function goDetail(id: number) {
   router.push(`/plugins/${id}`)

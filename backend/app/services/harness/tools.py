@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import ast
 import operator as _op
+import os
 
+import httpx
 from langchain_core.tools import tool
 
 # 白名单：只允许这些 AST 节点，杜绝任意代码执行
@@ -48,5 +50,31 @@ def calculator(expression: str) -> str:
         return f"计算失败：{exc}"
 
 
+# 知识库检索接口（管理后台 agent-knowledge-base）
+KB_RETRIEVE_URL = os.getenv(
+    "KB_RETRIEVE_URL", "http://host.docker.internal:8001/api/v1/retrieve"
+)
+
+
+@tool
+def kb_search(query: str) -> str:
+    """在知识库文档中检索与查询相关的内容。输入检索查询文本，返回相关文档片段及出处。"""
+    try:
+        resp = httpx.post(
+            KB_RETRIEVE_URL, json={"query": query, "top_k": 5}, timeout=60.0
+        )
+        resp.raise_for_status()
+        chunks = resp.json().get("chunks", [])
+        if not chunks:
+            return "知识库中未找到相关内容。"
+        lines = [
+            f"【{i}】《{c.get('document_name', '')}》：{c.get('content', '')}"
+            for i, c in enumerate(chunks, 1)
+        ]
+        return "\n\n".join(lines)
+    except Exception as exc:  # noqa: BLE001
+        return f"知识库检索失败：{exc}"
+
+
 # 工具注册表：新增工具只需在此追加
-TOOLS = [calculator]
+TOOLS = [calculator, kb_search]

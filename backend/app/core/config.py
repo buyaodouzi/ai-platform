@@ -43,6 +43,17 @@ class Settings(BaseSettings):
     agent_model: str = "deepseek-chat"
     agent_temperature: float = 0.0
 
+    # Embedding（阿里云 DashScope，OpenAI 兼容协议）
+    dashscope_api_key: str = ""
+    embedding_model: str = "text-embedding-v4"
+    embedding_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    embedding_dimensions: int = 1024
+
+    # 向量库（Qdrant）
+    qdrant_host: str = "127.0.0.1"
+    qdrant_port: int = 6333
+    qdrant_collection: str = "documents"
+
     @property
     def database_url(self) -> str:
         return (

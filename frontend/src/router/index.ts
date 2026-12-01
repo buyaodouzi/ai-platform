@@ -48,7 +48,7 @@ const router = createRouter({
         {
           path: 'rag',
           name: 'rag',
-          component: () => import('@/views/PlaceholderView.vue'),
+          component: () => import('@/views/RAGView.vue'),
           meta: { title: 'RAG' },
         },
         {

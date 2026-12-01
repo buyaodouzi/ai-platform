@@ -74,12 +74,15 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useMcpStore } from '@/stores/mcp'
 
 const store = useMcpStore()
 const router = useRouter()
+
+onMounted(() => store.loadMcps())
 
 function goDetail(id: number) {
   router.push(`/mcp/${id}`)

@@ -74,12 +74,15 @@
 </template>
 
 <script setup lang="ts">
+import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { useSkillStore } from '@/stores/skill'
 
 const store = useSkillStore()
 const router = useRouter()
+
+onMounted(() => store.loadSkills())
 
 function goDetail(id: number) {
   router.push(`/skill/${id}`)
