@@ -29,9 +29,21 @@ git log --all --oneline --diff-filter=A -- "*.env" "backend/.env"
 
 # 2. 检查代码里是否有硬编码密钥（只看真实 key 格式）
 git grep -n "sk-" -- "*.py" "*.ts" "*.vue" "*.yml"
+
+# 3. 部署后验证鉴权是「强制」的（这一步最容易被忽略）
+curl -s -o /dev/null -w "无token应为401 → %{http_code}\n" http://<IP>:8083/api/v1/users
 ```
 
 > 本项目结论：git 历史干净、无硬编码密钥（`.env` 一直被 gitignore）。
+
+### 安全基线（四条红线）
+
+| # | 红线 | 说明 |
+|---|---|---|
+| 1 | **鉴权必须强制** | 未提供凭证一律 `401`，**不允许**「无 token 回落默认管理员」这类兼容分支 |
+| 2 | **服务间密钥独立** | 助手平台转发用 `SERVICE_API_KEY`，不复用用户 JWT；比较用 `hmac.compare_digest`（常量时间） |
+| 3 | **数据库/Qdrant 不暴露公网** | 安全组只放行 22 / 8081 / 8083 |
+| 4 | **密钥只走环境变量** | `.env` 已 gitignore；生产密码用 `openssl rand -hex` 生成 |
 
 ---
 
