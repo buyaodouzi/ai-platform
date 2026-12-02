@@ -49,6 +49,8 @@ jobs:
           key: ${{ secrets.SSH_KEY }}
           script: |
             cd /opt/ai-platform
+            # 同步 compose / 配置等仓库文件（CI 只推镜像，不会更新服务器上的 compose）
+            git pull --ff-only || echo "git pull 失败，沿用服务器现有 compose"
             docker compose -f docker-compose.prod.yml --env-file .env pull
             docker compose -f docker-compose.prod.yml --env-file .env up -d --force-recreate
             docker image prune -f
