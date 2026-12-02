@@ -42,6 +42,9 @@ services:
       QDRANT_HOST: qdrant
       QDRANT_PORT: "6333"
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      AGENT_MODEL: ${AGENT_MODEL:-deepseek-chat}
       AGENT_KB_BASE_URL: ${AGENT_KB_BASE_URL:-http://agent-kb-backend:8001/api/v1}
       KB_SERVICE_API_KEY: ${KB_SERVICE_API_KEY}
       KB_TOOLS_URL: ${KB_TOOLS_URL:-http://agent-kb-backend:8001/api/v1/tools}
