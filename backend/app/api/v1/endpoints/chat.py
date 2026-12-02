@@ -19,6 +19,7 @@ from app.api.deps import DbSession, get_current_active_user
 from app.crud import conversation as conversation_crud
 from app.models.message import Message
 from app.models.user import User
+from app.models.user_config import UserSkill
 from app.schemas.conversation import MessageOut
 from app.services.harness import agent as harness_agent
 
@@ -69,6 +70,17 @@ async def chat(
     ]
     lc_messages = harness_agent.to_langchain_messages(history)
 
+    # 当前用户「已安装且启用」的 skill id 集合（M2：按用户过滤工具）
+    enabled_rows = (
+        await db.execute(
+            select(UserSkill).where(
+                UserSkill.user_id == current_user.id,
+                UserSkill.enabled.is_(True),
+            )
+        )
+    ).scalars().all()
+    enabled_skill_ids = frozenset(us.skill_id for us in enabled_rows)
+
     async def gen():
         yield _sse(
             {
@@ -83,7 +95,7 @@ async def chat(
         error: str | None = None
         seen_tools: set[str] = set()
         try:
-            async for chunk, _meta in harness_agent.stream(lc_messages):
+            async for chunk, _meta in harness_agent.stream(lc_messages, enabled_skill_ids):
                 if isinstance(chunk, AIMessageChunk):
                     if chunk.content:
                         answer_parts.append(chunk.content)

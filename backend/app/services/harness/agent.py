@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from app.services.harness.graph import agent_graph
+from app.services.harness.graph import get_agent_graph
 
 
 def to_langchain_messages(history: list[dict]) -> list:
@@ -31,15 +31,16 @@ def to_langchain_messages(history: list[dict]) -> list:
     return messages
 
 
-async def run(messages: list) -> AIMessage:
+async def run(messages: list, enabled_skill_ids: frozenset[int] | None = None) -> AIMessage:
     """非流式：跑完整张图，返回最终 AI 消息。"""
-    result = await agent_graph.ainvoke({"messages": messages})
+    result = await get_agent_graph(enabled_skill_ids).ainvoke({"messages": messages})
     return result["messages"][-1]
 
 
-async def stream(messages: list):
+async def stream(messages: list, enabled_skill_ids: frozenset[int] | None = None):
     """流式：逐 chunk 产出 (message_chunk, metadata)，由端点层组装 SSE。"""
-    async for chunk, meta in agent_graph.astream(
+    graph = get_agent_graph(enabled_skill_ids)  # 先取一次，避免流式过程中图被中途重建
+    async for chunk, meta in graph.astream(
         {"messages": messages}, stream_mode="messages"
     ):
         yield chunk, meta
