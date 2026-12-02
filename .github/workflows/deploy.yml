@@ -49,6 +49,6 @@ jobs:
           key: ${{ secrets.SSH_KEY }}
           script: |
             cd /opt/ai-platform
-            docker compose -f docker-compose.prod.yml pull
-            docker compose -f docker-compose.prod.yml up -d
+            docker compose -f docker-compose.prod.yml --env-file .env pull
+            docker compose -f docker-compose.prod.yml --env-file .env up -d --force-recreate
             docker image prune -f
