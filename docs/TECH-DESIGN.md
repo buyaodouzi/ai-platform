@@ -505,7 +505,7 @@ git push main
    │    4. build & push frontend (tag: latest + <sha>)
    │    5. SSH 到服务器：
    │         docker compose -f <prod>.yml --env-file .env pull
-   │         docker compose -f <prod>.yml --env-file .env up -d
+   │         docker compose -f <prod>.yml --env-file .env up -d --force-recreate
    │         docker image prune -f
    └─ 完成（约 3~5 分钟）
 ```
@@ -516,6 +516,7 @@ git push main
 |---|---|
 | 打 `latest` + `<sha>` 双 tag | 回滚时 `image: xxx:<sha>` 即可 |
 | `--env-file .env` | 管理后台 compose 在 `deploy/` 子目录，否则读不到根目录 `.env` |
+| **`up -d --force-recreate`** | **可变 tag（`:latest`）场景必须显式重建**：否则 Compose 只比较容器配置、不看镜像内容，tag 没变就跳过重建 → 「CI 绿了但线上还是旧代码」 |
 | `docker image prune -f` | 控制磁盘占用 |
 
 ### 9.4 发布与回滚

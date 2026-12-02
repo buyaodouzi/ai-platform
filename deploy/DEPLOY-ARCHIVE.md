@@ -390,6 +390,36 @@ docker exec ai-platform-backend printenv DEEPSEEK_API_KEY   # 应有 sk-xxx，�
 
 > **关键教训**：改 compose 后，服务器要 `git pull` 才能拿到新 compose（CI/CD 只更新 ACR 镜像，不更新服务器上的 compose 文件）。排查「.env 有 key 但容器空」时，先 `grep` 服务器上的 compose 文件确认注入行在不在。
 
+### 坑 #9：CI 显示 success，但改动没上线 —— `up -d` 不重建容器
+
+**现象**：GitHub Actions 全部 success（构建 + 推送 + SSH 部署都跑完），但线上行为还是旧代码（例如：修了鉴权漏洞，线上仍能无 token 访问）。
+
+**原因**：镜像 tag 固定为 `:latest`，`docker compose up -d` **只比较容器配置**（镜像名、环境变量等），**不比较镜像内容**。tag 没变 → Compose 认为「无需变更」→ 跳过重建 → 容器仍跑旧镜像。
+
+> 所以**第一次**部署能生效（镜像名从本地 `deploy-backend` 变成 `crpi-.../agent-kb-backend`，配置变了才重建），但**后续**每次 `:latest` 更新都不生效——这是个非常隐蔽的坑。
+
+**修复**：部署脚本加 `--force-recreate`
+
+```yaml
+script: |
+  cd /opt/agent-knowledge-base
+  docker compose -f deploy/docker-compose.prod.yml --env-file .env pull
+  docker compose -f deploy/docker-compose.prod.yml --env-file .env up -d --force-recreate
+  docker image prune -f
+```
+
+**验证「新代码真的上线了」的两个办法**：
+
+```bash
+# 1. 看容器创建时间是否刚刚（说明重建了）
+docker ps --filter "name=ai-kb-backend" --format "{{.Names}}  {{.Status}}\t{{.Image}}"
+
+# 2. 用行为验证（最可靠）：改动的功能行为是否符合预期
+curl -s -o /dev/null -w "%{http_code}\n" http://<IP>:8083/api/v1/users   # 无 token 应为 401
+```
+
+> **通用教训**：用 `:latest` 这类「可变 tag」做 CD 时，必须显式 `--force-recreate`（或用 `--pull always`）；否则「CI 绿了但线上没变」会让你长时间误判。更严谨的做法是部署时用 `<sha>` tag 并显式指定。
+
 ---
 
 ## 六、日常运维
