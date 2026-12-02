@@ -60,7 +60,8 @@ services:
     image: ${ACR_REGISTRY}/${ACR_NAMESPACE}/ai-platform-frontend:latest
     container_name: ai-platform-frontend
     restart: unless-stopped
-    # 生产不映射公网端口，由 Nginx 反代
+    ports:
+      - "${FRONTEND_PORT:-8081}:80"
     depends_on:
       - backend
 
