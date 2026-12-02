@@ -304,6 +304,57 @@ git clone https://ghfast.top/https://github.com/buyaodouzi/ai-platform.git
 
 **修复**：新增 `refresh()` 强制刷新，操作后调用 `refresh()`（已提交 `0914cf0`）。
 
+### 坑 #6：登录 500 —— JWT_SECRET 为空
+
+**现象**：登录接口返回 500，日志报 `jwt.exceptions.InvalidKeyError: HMAC key must not be empty`。
+
+**原因**：compose 里写的是 `JWT_SECRET: ${JWT_SECRET:-}`，如果 `.env` 里没有 `JWT_SECRET`，会传入**空字符串**，覆盖代码里的默认值（`change-me-in-production`），导致 JWT 签发失败。
+
+**修复**（本地和云端都必须做）：
+
+```bash
+# .env 补 JWT_SECRET（生成随机值）
+echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+
+# 重建容器（restart 不会重新读 .env）
+# agent-kb 的 compose 在 deploy/ 子目录，必须加 --env-file
+docker compose -f deploy/docker-compose.yml --env-file .env up -d --force-recreate backend
+```
+
+**验证**：
+
+```bash
+docker exec ai-kb-backend printenv JWT_SECRET   # 应有值，不能为空
+```
+
+> 同理，AI Platform 的 `SECRET_KEY` 也不能为空。
+
+### 坑 #7：容器重建后 API 502 —— nginx 缓存了旧 IP
+
+**现象**：`http://localhost:8081/api/v1/auth/login` 返回 502，但 backend 日志显示请求 200 OK。
+
+**原因**：nginx 在**启动时**解析 upstream 主机名（`proxy_pass http://backend:8000`）并缓存 IP。backend 容器重建后 IP 变了，nginx 还指向旧 IP → 502。
+
+**修复**（重启 frontend 让 nginx 重新解析）：
+
+```bash
+docker restart ai-platform-frontend
+# 或者
+docker compose up -d --force-recreate frontend
+```
+
+**排查思路**：
+
+```bash
+# 1. 确认 backend 本身正常（看是否有 200 OK）
+docker logs ai-platform-backend --tail 20
+
+# 2. 确认 frontend 能访问 backend（能通则网络没问题）
+docker exec ai-platform-frontend sh -c "wget -q -O- http://backend:8000/api/v1/health"
+
+# 3. 如果第 2 步通但外部 502 → nginx 缓存问题 → 重启 frontend
+```
+
 ---
 
 ## 六、日常运维
