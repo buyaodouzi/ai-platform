@@ -355,6 +355,29 @@ docker exec ai-platform-frontend sh -c "wget -q -O- http://backend:8000/api/v1/h
 # 3. 如果第 2 步通但外部 502 → nginx 缓存问题 → 重启 frontend
 ```
 
+### 坑 #8：Agent 调用 401 —— DeepSeek key 未注入容器
+
+**现象**：工作区会话里 Agent 报 `Error code: 401 - Authentication Fails, Your api key: ****ured is invalid`。
+
+**原因**：AI Platform 的 compose 只注入了 DashScope key（embedding 用），**漏了 DeepSeek key（Agent 调 LLM 用）**。本地开发靠挂载 `backend/.env` 读到 key，但生产镜像不挂载代码 → key 空 → 用占位值 "not-configured" 调 DeepSeek → 401。
+
+**修复**：
+
+1. compose 加 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `AGENT_MODEL` 注入（已提交 `e02de4b`）
+2. 云端 `.env` 加 key
+3. 服务器 `git pull` 拉最新 compose
+4. 重建 backend
+
+```bash
+cd /opt/ai-platform
+git pull   # 拉最新 compose（含 DEEPSEEK 注入）
+grep DEEPSEEK docker-compose.prod.yml   # 确认有 3 行
+docker compose -f docker-compose.prod.yml --env-file .env up -d --force-recreate backend
+docker exec ai-platform-backend printenv DEEPSEEK_API_KEY   # 应有 sk-xxx，不能空
+```
+
+> **关键教训**：改 compose 后，服务器要 `git pull` 才能拿到新 compose（CI/CD 只更新 ACR 镜像，不更新服务器上的 compose 文件）。排查「.env 有 key 但容器空」时，先 `grep` 服务器上的 compose 文件确认注入行在不在。
+
 ---
 
 ## 六、日常运维
