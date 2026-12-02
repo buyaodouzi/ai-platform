@@ -85,31 +85,37 @@
           <span class="workspace-display">{{ currentWorkspaceName }}</span>
 
           <!-- 大模型选择 -->
-          <el-select
-            v-model="modelId"
-            size="small"
-            placeholder="模型"
-            class="tool-select"
-            @change="onModelChange"
-          >
-            <el-option v-for="m in MODELS" :key="m" :label="m" :value="m" />
-          </el-select>
+          <div class="field-inline">
+            <span class="field-label">模型</span>
+            <el-select
+              v-model="modelId"
+              size="small"
+              placeholder="模型"
+              class="tool-select"
+              @change="onModelChange"
+            >
+              <el-option v-for="m in MODELS" :key="m" :label="m" :value="m" />
+            </el-select>
+          </div>
 
           <!-- 思考深度选择 -->
-          <el-select
-            v-model="reasoningLevel"
-            size="small"
-            placeholder="思考深度"
-            class="reasoning-select"
-            @change="onReasoningChange"
-          >
-            <el-option
-              v-for="r in REASONING_LEVELS"
-              :key="r.value"
-              :label="r.label"
-              :value="r.value"
-            />
-          </el-select>
+          <div class="field-inline">
+            <span class="field-label">思考深度</span>
+            <el-select
+              v-model="reasoningLevel"
+              size="small"
+              placeholder="思考深度"
+              class="reasoning-select"
+              @change="onReasoningChange"
+            >
+              <el-option
+                v-for="r in REASONING_LEVELS"
+                :key="r.value"
+                :label="r.label"
+                :value="r.value"
+              />
+            </el-select>
+          </div>
         </div>
 
         <!-- 发送图标 -->
@@ -433,11 +439,9 @@ onMounted(async () => {
   text-overflow: ellipsis;
   max-width: 84px;
 }
-.tool-select {
-  width: 136px;
-}
+.tool-select,
 .reasoning-select {
-  width: 65px;
+  width: 130px;
 }
 .send-btn {
   width: 36px;

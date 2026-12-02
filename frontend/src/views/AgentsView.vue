@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="agents">
     <div class="toolbar">
       <h3>智能体</h3>
@@ -30,9 +30,9 @@
     <el-dialog
       v-model="dialogVisible"
       :title="editing ? '编辑智能体' : '新建智能体'"
-      width="520px"
+      width="480px"
     >
-      <el-form :model="form" label-width="90px">
+      <el-form :model="form" label-width="55px">
         <el-form-item label="名称">
           <el-input v-model="form.name" />
         </el-form-item>

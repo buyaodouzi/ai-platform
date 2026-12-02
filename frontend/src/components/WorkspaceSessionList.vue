@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="wsm">
     <!-- 工具栏 -->
     <div class="wsm-toolbar">
@@ -8,7 +8,7 @@
         placeholder="搜索会话 / 工作区 / 模型"
         clearable
         @input="onSearchInput"
-        @clear="onSearchInput"
+        @clear="onSearchClear"
         @keyup.enter="onSearchInput"
       >
         <template #prefix>
@@ -23,18 +23,25 @@
       </div>
     </div>
 
-    <!-- 搜索结果 -->
+    <!-- 搜索结果（按工作区分组：工作区 + 其下会话） -->
     <div v-if="searching" class="wsm-results">
-      <div v-if="store.conversations.length === 0" class="empty">无匹配结果</div>
-      <div
-        v-for="c in store.conversations"
-        :key="c.id"
-        class="result-item"
-        @click="store.openConversation(c.id)"
-      >
-        <span class="r-title">{{ c.title }}</span>
-        <el-tag size="small" type="warning">{{ c.workspace_name || '未分组' }}</el-tag>
-        <el-tag size="small" type="info">{{ c.model }}</el-tag>
+      <div v-if="searchResults.length === 0" class="empty">无匹配结果</div>
+      <div v-for="group in searchGroups" :key="group.workspaceId" class="result-group">
+        <div class="rg-header">
+          <el-icon><FolderOpened /></el-icon>
+          <span class="rg-name">{{ group.workspaceName }}</span>
+          <span class="rg-count">{{ group.conversations.length }} 个会话</span>
+        </div>
+        <div
+          v-for="c in group.conversations"
+          :key="c.id"
+          class="result-item"
+          :class="{ active: c.id === store.current?.id }"
+          @click="store.openConversation(c.id)"
+        >
+          <span class="r-title">{{ c.title }}</span>
+          <el-tag size="small" type="info">{{ c.model }}</el-tag>
+        </div>
       </div>
     </div>
 
@@ -93,28 +100,54 @@
     </div>
 
     <!-- 移动会话弹窗 -->
-    <el-dialog v-model="moveVisible" title="移动会话" width="400px">
-      <el-select v-model="moveForm.workspace_id" style="width: 100%">
-        <el-option
-          v-for="w in store.workspaces"
-          :key="w.id"
-          :label="w.name"
-          :value="w.id"
-        />
-      </el-select>
+    <el-dialog v-model="moveVisible" title="移动会话" width="480px">
+      <el-form label-width="55px">
+        <el-form-item label="工作区">
+          <el-select v-model="moveForm.workspace_id">
+            <el-option
+              v-for="w in store.workspaces"
+              :key="w.id"
+              :label="w.name"
+              :value="w.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
       <template #footer>
         <el-button @click="moveVisible = false">取消</el-button>
         <el-button type="primary" @click="onMoveConversation">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 工作区弹窗（新增 / 改名）：与「新增会话」弹窗统一样式 -->
+    <el-dialog v-model="wsDialogVisible" :title="wsDialogTitle" width="480px">
+      <el-form label-width="55px" @submit.prevent="onSaveWorkspace">
+        <el-form-item label="名称">
+          <el-input
+            v-model="wsForm.name"
+            placeholder="请输入工作区名称"
+            maxlength="30"
+            show-word-limit
+            @keyup.enter="onSaveWorkspace"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="wsDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="wsSaving" @click="onSaveWorkspace">
+          保存
+        </el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { FolderAdd, Search } from '@element-plus/icons-vue'
+import { FolderAdd, FolderOpened, Search } from '@element-plus/icons-vue'
 
+import { listConversations } from '@/api/conversations'
 import {
   createWorkspace,
   deleteWorkspace,
@@ -126,7 +159,10 @@ import type { Conversation, Workspace } from '@/types'
 const store = useConversationStore()
 
 const search = ref('')
-const searching = ref(false)
+// 搜索结果独立存放：不再覆盖 store.conversations，避免污染工作区列表
+const searchResults = ref<Conversation[]>([])
+const searching = computed(() => search.value.trim().length > 0)
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const moveVisible = ref(false)
 const moveForm = reactive<{ conversation_id: number | null; workspace_id: number | '' }>({
@@ -144,6 +180,27 @@ const grouped = computed(() => {
   return map
 })
 
+// 搜索结果按工作区分组：展示「工作区 + 其下会话」
+const searchGroups = computed(() => {
+  const map = new Map<number, Conversation[]>()
+  for (const c of searchResults.value) {
+    const key = c.workspace_id ?? -1
+    const list = map.get(key)
+    if (list) list.push(c)
+    else map.set(key, [c])
+  }
+  return [...map.entries()].map(([workspaceId, conversations]) => ({
+    workspaceId,
+    workspaceName: workspaceNameOf(workspaceId),
+    conversations,
+  }))
+})
+
+function workspaceNameOf(workspaceId: number): string {
+  if (workspaceId === -1) return '未分组'
+  return store.workspaces.find((w) => w.id === workspaceId)?.name ?? '未知工作区'
+}
+
 function isCurrentWorkspace(wsId: number) {
   return store.current?.workspace_id === wsId
 }
@@ -155,31 +212,79 @@ async function load() {
 // 操作后强制刷新（绕过 loadAll 的缓存，确保列表数据更新）
 async function refresh() {
   await Promise.all([store.fetchWorkspaces(), store.fetchConversations()])
+  // 搜索态下同步刷新搜索结果，避免操作后列表与结果不一致
+  if (searching.value) await runSearch()
 }
 
-async function onSearchInput() {
-  searching.value = !!search.value.trim()
-  await store.fetchConversations(search.value.trim() || undefined)
+async function runSearch() {
+  const kw = search.value.trim()
+  if (!kw) {
+    searchResults.value = []
+    return
+  }
+  searchResults.value = await listConversations(kw)
 }
 
-async function onAddWorkspace() {
-  const { value } = await ElMessageBox.prompt('请输入工作区名称', '新增工作区', {
-    inputPlaceholder: '工作区名称',
-    inputValidator: (v: string) => (v && v.trim() ? true : '名称不能为空'),
-  })
-  await createWorkspace(value.trim())
-  ElMessage.success('已新增工作区')
-  await refresh()
+// 防抖 250ms：避免逐字请求互相覆盖，导致结果回显错乱
+function onSearchInput() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    void runSearch()
+  }, 250)
 }
 
-async function onRenameWorkspace(ws: Workspace) {
-  const { value } = await ElMessageBox.prompt('请输入新名称', '修改工作区名称', {
-    inputValue: ws.name,
-    inputValidator: (v: string) => (v && v.trim() ? true : '名称不能为空'),
-  })
-  await updateWorkspace(ws.id, value.trim())
-  ElMessage.success('已修改')
-  await refresh()
+function onSearchClear() {
+  if (searchTimer) clearTimeout(searchTimer)
+  search.value = ''
+  searchResults.value = []
+}
+
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
+// ---------- 工作区弹窗（新增 / 改名），样式与「新增会话」保持一致 ----------
+const wsDialogVisible = ref(false)
+const wsSaving = ref(false)
+const editingWorkspace = ref<Workspace | null>(null)
+const wsForm = reactive({ name: '' })
+
+const wsDialogTitle = computed(() =>
+  editingWorkspace.value ? '修改工作区名称' : '新增工作区',
+)
+
+function onAddWorkspace() {
+  editingWorkspace.value = null
+  wsForm.name = ''
+  wsDialogVisible.value = true
+}
+
+function onRenameWorkspace(ws: Workspace) {
+  editingWorkspace.value = ws
+  wsForm.name = ws.name
+  wsDialogVisible.value = true
+}
+
+async function onSaveWorkspace() {
+  const name = wsForm.name.trim()
+  if (!name) {
+    ElMessage.warning('请输入工作区名称')
+    return
+  }
+  wsSaving.value = true
+  try {
+    if (editingWorkspace.value) {
+      await updateWorkspace(editingWorkspace.value.id, name)
+      ElMessage.success('已修改')
+    } else {
+      await createWorkspace(name)
+      ElMessage.success('已新增工作区')
+    }
+    wsDialogVisible.value = false
+    await refresh()
+  } finally {
+    wsSaving.value = false
+  }
 }
 
 async function onDeleteWorkspace(ws: Workspace) {
@@ -271,6 +376,30 @@ onMounted(load)
 }
 .result-item:hover {
   border-color: var(--el-color-primary-light-5);
+}
+.result-item.active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.result-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rg-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+.rg-name {
+  font-weight: 600;
+}
+.rg-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .r-title {
   flex: 1;

@@ -4,12 +4,15 @@
 
     <!-- 上传区 -->
     <div class="upload-section">
-      <el-input
-        v-model="description"
-        placeholder="文档简介（可选）"
-        class="desc-input"
-        clearable
-      />
+      <div class="field-inline">
+        <span class="field-label">简介</span>
+        <el-input
+          v-model="description"
+          placeholder="请输入文档简介（可选）"
+          class="desc-input"
+          clearable
+        />
+      </div>
       <el-upload
         :auto-upload="false"
         :show-file-list="false"

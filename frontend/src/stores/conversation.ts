@@ -64,16 +64,16 @@ export const useConversationStore = defineStore('conversation', () => {
     await loadPromise
   }
 
-  // 默认加载第一个工作区的第一个会话
+  // 默认打开「第一个有会话的工作区」的第一个会话；
+  // 若靠前的工作区没有任何会话，则按工作区顺序顺位向后找
   async function loadInitialConversation() {
     if (current.value) return
-    const ws = workspaces.value[0]
-    if (!ws) return
-    const convs = conversations.value
-      .filter((c) => c.workspace_id === ws.id)
-      .sort((a, b) => a.id - b.id)
-    if (convs.length > 0) {
-      await openConversation(convs[0].id)
+    for (const ws of workspaces.value) {
+      const conv = conversations.value.find((c) => c.workspace_id === ws.id)
+      if (conv) {
+        await openConversation(conv.id)
+        return
+      }
     }
   }
 

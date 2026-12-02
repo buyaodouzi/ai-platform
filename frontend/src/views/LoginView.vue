@@ -4,15 +4,15 @@
       <h2 class="title">AI Platform</h2>
       <el-tabs v-model="mode">
         <el-tab-pane label="登录" name="login">
-          <el-form :model="loginForm" @submit.prevent="onLogin">
-            <el-form-item>
-              <el-input v-model="loginForm.username" placeholder="用户名" />
+          <el-form :model="loginForm" label-width="64px" @submit.prevent="onLogin">
+            <el-form-item label="用户名">
+              <el-input v-model="loginForm.username" placeholder="请输入用户名" />
             </el-form-item>
-            <el-form-item>
+            <el-form-item label="密码">
               <el-input
                 v-model="loginForm.password"
                 type="password"
-                placeholder="密码"
+                placeholder="请输入密码"
                 show-password
                 @keyup.enter="onLogin"
               />
@@ -29,18 +29,18 @@
         </el-tab-pane>
 
         <el-tab-pane label="注册" name="register">
-          <el-form :model="registerForm" @submit.prevent="onRegister">
-            <el-form-item>
-              <el-input v-model="registerForm.username" placeholder="用户名" />
+          <el-form :model="registerForm" label-width="64px" @submit.prevent="onRegister">
+            <el-form-item label="用户名">
+              <el-input v-model="registerForm.username" placeholder="请输入用户名" />
             </el-form-item>
-            <el-form-item>
-              <el-input v-model="registerForm.email" placeholder="邮箱" />
+            <el-form-item label="邮箱">
+              <el-input v-model="registerForm.email" placeholder="请输入邮箱" />
             </el-form-item>
-            <el-form-item>
+            <el-form-item label="密码">
               <el-input
                 v-model="registerForm.password"
                 type="password"
-                placeholder="密码"
+                placeholder="请输入密码"
                 show-password
               />
             </el-form-item>

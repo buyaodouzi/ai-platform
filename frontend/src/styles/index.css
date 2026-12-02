@@ -1,0 +1,87 @@
+/* ============================================================
+   全局视觉统一（Element Plus 2.x 覆盖）
+   1) 弹窗：45px 通栏标题条，标题与内容之间带主题色分隔线（与弹窗同宽）
+   2) 表单：统一「标签 + 控件」排版，控件宽度一致
+   说明：选择器统一加 .el-dialog 前缀，以覆盖 EP 中 .el-dialog__header.show-close
+        这类双类名规则的 padding，避免被反压。
+   ============================================================ */
+
+/* ---------------- 弹窗 ---------------- */
+.el-dialog {
+  --el-dialog-padding-primary: 20px;
+  border-radius: 10px;
+  /* 关键：外层不留内边距，改由 header / body / footer 各自控制，
+     这样标题栏的分隔线才能从弹窗左边缘延伸到右边缘（通栏） */
+  padding: 0;
+}
+
+/* 标题栏：固定 45px 高，底部分隔线通栏 */
+.el-dialog .el-dialog__header,
+.el-dialog .el-dialog__header.show-close {
+  display: flex;
+  align-items: center;
+  height: 45px;
+  margin: 0;
+  /* 右侧留出关闭按钮的位置，避免标题压到 × */
+  padding: 0 52px 0 20px;
+  box-sizing: border-box;
+  border-bottom: 1px solid #dcdfe6;
+}
+
+.el-dialog .el-dialog__title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--el-text-color-primary);
+}
+
+/* 关闭按钮在 45px 标题栏内垂直居中 */
+.el-dialog .el-dialog__headerbtn {
+  top: 0;
+  right: 0;
+  width: 45px;
+  height: 45px;
+}
+
+.el-dialog .el-dialog__body {
+  padding: 18px 20px;
+}
+
+.el-dialog .el-dialog__footer {
+  margin: 0;
+  padding: 16px 20px;
+}
+
+/* ---------------- 弹窗内表单：标签 + 控件，宽度统一 ---------------- */
+.el-dialog .el-form-item__label {
+  /* 关键：EP 2.x 把 label 设为 inline-flex + align-items:flex-start，
+     会导致 text-align 与行高居中失效、文字位置偏低 —— 改回 block */
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+  box-sizing: border-box;
+  height: 32px;
+  line-height: 32px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--el-text-color-regular);
+}
+.el-dialog .el-form-item .el-input,
+.el-dialog .el-form-item .el-select,
+.el-dialog .el-form-item .el-textarea,
+.el-dialog .el-form-item .el-slider {
+  width: 100%;
+}
+
+/* ---------------- 行内字段（标签 + 控件）通用排版 ---------------- */
+.field-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.field-inline > .field-label {
+  font-size: 12px;
+  color: var(--el-text-color-regular);
+  white-space: nowrap;
+}

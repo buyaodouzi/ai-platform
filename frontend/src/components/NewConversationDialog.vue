@@ -1,13 +1,13 @@
-<template>
+﻿<template>
   <el-dialog
     v-model="store.createDialogVisible"
     title="新增会话"
-    width="440px"
+    width="480px"
     @open="onOpen"
   >
-    <el-form label-width="80px">
+    <el-form label-width="55px">
       <el-form-item label="工作区">
-        <el-select v-model="form.workspace_id" style="width: 100%">
+        <el-select v-model="form.workspace_id">
           <el-option
             v-for="w in store.workspaces"
             :key="w.id"
@@ -17,7 +17,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="模型">
-        <el-select v-model="form.model" style="width: 100%">
+        <el-select v-model="form.model">
           <el-option
             v-for="m in MODELS"
             :key="m"
