@@ -152,6 +152,11 @@ async function load() {
   await store.loadAll()
 }
 
+// 操作后强制刷新（绕过 loadAll 的缓存，确保列表数据更新）
+async function refresh() {
+  await Promise.all([store.fetchWorkspaces(), store.fetchConversations()])
+}
+
 async function onSearchInput() {
   searching.value = !!search.value.trim()
   await store.fetchConversations(search.value.trim() || undefined)
@@ -164,7 +169,7 @@ async function onAddWorkspace() {
   })
   await createWorkspace(value.trim())
   ElMessage.success('已新增工作区')
-  await load()
+  await refresh()
 }
 
 async function onRenameWorkspace(ws: Workspace) {
@@ -174,7 +179,7 @@ async function onRenameWorkspace(ws: Workspace) {
   })
   await updateWorkspace(ws.id, value.trim())
   ElMessage.success('已修改')
-  await load()
+  await refresh()
 }
 
 async function onDeleteWorkspace(ws: Workspace) {
@@ -185,7 +190,7 @@ async function onDeleteWorkspace(ws: Workspace) {
   )
   await deleteWorkspace(ws.id)
   ElMessage.success('已删除')
-  await load()
+  await refresh()
 }
 
 async function onCopy(c: Conversation) {
@@ -207,7 +212,7 @@ async function onMoveConversation() {
   )
   moveVisible.value = false
   ElMessage.success('已移动')
-  await load()
+  await refresh()
 }
 
 async function onDeleteConversation(c: Conversation) {
@@ -216,7 +221,7 @@ async function onDeleteConversation(c: Conversation) {
   })
   await store.deleteConversation(c.id)
   ElMessage.success('已删除')
-  await load()
+  await refresh()
 }
 
 onMounted(load)
