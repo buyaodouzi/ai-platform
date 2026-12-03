@@ -74,7 +74,6 @@ import {
   Connection,
   Expand,
   Fold,
-  Grid,
   MagicStick,
   Monitor,
   Plus,
@@ -108,7 +107,6 @@ const menuItems: MenuItem[] = [
   { label: 'Skill', path: '/skill', icon: MagicStick },
   { label: 'MCP', path: '/mcp', icon: Connection },
   { label: 'RAG', path: '/rag', icon: Collection },
-  { label: '插件', path: '/plugins', icon: Grid },
   { label: '自动化任务', path: '/automation', icon: Timer },
   { label: '设置', path: '/settings', icon: Setting },
 ]

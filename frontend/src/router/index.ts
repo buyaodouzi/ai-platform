@@ -52,18 +52,6 @@ const router = createRouter({
           meta: { title: 'RAG' },
         },
         {
-          path: 'plugins',
-          name: 'plugins',
-          component: () => import('@/views/PluginView.vue'),
-          meta: { title: '插件' },
-        },
-        {
-          path: 'plugins/:id',
-          name: 'plugin-detail',
-          component: () => import('@/views/PluginDetailView.vue'),
-          meta: { title: '插件详情' },
-        },
-        {
           path: 'automation',
           name: 'automation',
           component: () => import('@/views/PlaceholderView.vue'),

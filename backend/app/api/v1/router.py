@@ -7,7 +7,6 @@ from app.api.v1.endpoints import (
     documents,
     health,
     mcps,
-    plugins,
     skills,
     users,
     workspaces,
@@ -29,4 +28,3 @@ api_router.include_router(
 )
 api_router.include_router(skills.router, prefix="/skills", tags=["skills"])
 api_router.include_router(mcps.router, prefix="/mcps", tags=["mcps"])
-api_router.include_router(plugins.router, prefix="/plugins", tags=["plugins"])

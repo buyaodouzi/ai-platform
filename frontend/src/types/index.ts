@@ -70,16 +70,6 @@ export interface Mcp {
   enabled: boolean
 }
 
-export interface Plugin {
-  id: number
-  name: string
-  description: string | null
-  version: string
-  status: string
-  installed: boolean
-  enabled: boolean
-}
-
 export interface Document {
   id: number
   name: string
