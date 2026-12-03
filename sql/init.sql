@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS `conversations` (
   `title`        VARCHAR(255)  NOT NULL DEFAULT '新对话',
   `user_id`      INT UNSIGNED  NOT NULL,
   `workspace_id` INT UNSIGNED  NULL,
-  `model`            VARCHAR(128)  NOT NULL DEFAULT 'deepseek-flash',
+  `model`            VARCHAR(128)  NOT NULL DEFAULT 'deepseek-v4-flash',
   `reasoning_level`  VARCHAR(32)   NOT NULL DEFAULT 'medium',
   `created_at`       DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at`   DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

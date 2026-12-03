@@ -1,4 +1,4 @@
-export const MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const
+export const MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro'] as const
 
 export const REASONING_LEVELS = [
   { value: 'low', label: '快速' },

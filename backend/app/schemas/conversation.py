@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 MessageRole = Literal["system", "user", "assistant"]
 
-DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_MODEL = "deepseek-v4-flash"
 DEFAULT_REASONING_LEVEL = "medium"
 
 

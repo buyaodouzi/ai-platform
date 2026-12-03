@@ -19,7 +19,7 @@ DEFAULT_ADMIN = {
 }
 
 BUILTIN_WORKSPACE = "工作区"
-DEFAULT_MODEL = "deepseek-flash"
+DEFAULT_MODEL = "deepseek-v4-flash"
 
 
 def _migrate(sync_conn) -> None:
@@ -39,7 +39,7 @@ def _migrate(sync_conn) -> None:
     if "model" not in cols:
         sync_conn.exec_driver_sql(
             "ALTER TABLE conversations ADD COLUMN model VARCHAR(128) "
-            "NOT NULL DEFAULT 'deepseek-flash'"
+            "NOT NULL DEFAULT 'deepseek-v4-flash'"
         )
     if "reasoning_level" not in cols:
         sync_conn.exec_driver_sql(
@@ -118,11 +118,11 @@ async def init() -> None:
                 )
             )
 
-        # 修正历史会话里的旧模型名
+        # 修正历史会话里的旧模型名 → 与管理后台模型名一致
         await db.execute(
             update(Conversation)
-            .where(Conversation.model == "deepseek-v4.1-flash")
-            .values(model="deepseek-flash")
+            .where(Conversation.model.in_(["deepseek-flash", "deepseek-v4.1-flash"]))
+            .values(model="deepseek-v4-flash")
         )
         await db.execute(
             update(Conversation)
