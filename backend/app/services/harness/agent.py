@@ -31,15 +31,24 @@ def to_langchain_messages(history: list[dict]) -> list:
     return messages
 
 
-async def run(messages: list, enabled_skill_ids: frozenset[int] | None = None) -> AIMessage:
+async def run(
+    messages: list,
+    enabled_skill_ids: frozenset[int] | None = None,
+    enabled_mcp_ids: frozenset[int] | None = None,
+) -> AIMessage:
     """非流式：跑完整张图，返回最终 AI 消息。"""
-    result = await get_agent_graph(enabled_skill_ids).ainvoke({"messages": messages})
+    graph = await get_agent_graph(enabled_skill_ids, enabled_mcp_ids)
+    result = await graph.ainvoke({"messages": messages})
     return result["messages"][-1]
 
 
-async def stream(messages: list, enabled_skill_ids: frozenset[int] | None = None):
+async def stream(
+    messages: list,
+    enabled_skill_ids: frozenset[int] | None = None,
+    enabled_mcp_ids: frozenset[int] | None = None,
+):
     """流式：逐 chunk 产出 (message_chunk, metadata)，由端点层组装 SSE。"""
-    graph = get_agent_graph(enabled_skill_ids)  # 先取一次，避免流式过程中图被中途重建
+    graph = await get_agent_graph(enabled_skill_ids, enabled_mcp_ids)
     async for chunk, meta in graph.astream(
         {"messages": messages}, stream_mode="messages"
     ):

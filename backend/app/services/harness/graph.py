@@ -6,7 +6,7 @@ P1 抽成独立 harness-runtime 镜像后，本文件仍是核心。
 """
 from __future__ import annotations
 
-import threading
+import asyncio
 import time
 from typing import Annotated, TypedDict
 
@@ -16,6 +16,7 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.core.config import settings
+from app.services.harness.mcp_tools import build_mcp_tools
 from app.services.harness.tools import TOOLS, build_skill_tools
 
 
@@ -38,8 +39,11 @@ def _build_llm() -> ChatOpenAI:
     )
 
 
-def _active_tools(enabled_skill_ids: frozenset[int] | None = None) -> list:
-    """从管理后台读启用的工具 code，过滤硬编码工具；再追加「已发布且当前用户已启用」的 skill 工具。"""
+async def _active_tools(
+    enabled_skill_ids: frozenset[int] | None = None,
+    enabled_mcp_ids: frozenset[int] | None = None,
+) -> tuple[list, object | None]:
+    """汇总内置工具 + 已发布 skill 工具 + 已发布 MCP 工具。返回 (tools, mcp_client)。"""
     import os
 
     import httpx
@@ -54,17 +58,23 @@ def _active_tools(enabled_skill_ids: frozenset[int] | None = None) -> list:
             tools = [t for t in TOOLS if t.name in codes]
     except Exception:
         pass  # 失败回退：内置工具全部启用
-    # 动态工具：按用户已启用的 skill 过滤（enabled_skill_ids=None 表示不过滤）
+
     tools.extend(build_skill_tools(enabled_skill_ids))
-    return tools
+
+    mcp_tools, mcp_client = await build_mcp_tools(enabled_mcp_ids)
+    tools.extend(mcp_tools)
+    return tools, mcp_client
 
 
-def build_agent(enabled_skill_ids: frozenset[int] | None = None):
-    tools = _active_tools(enabled_skill_ids)
+async def build_agent(
+    enabled_skill_ids: frozenset[int] | None = None,
+    enabled_mcp_ids: frozenset[int] | None = None,
+):
+    """构建并编译 LangGraph 图，返回 (graph, mcp_client)。"""
+    tools, mcp_client = await _active_tools(enabled_skill_ids, enabled_mcp_ids)
     llm = _build_llm().bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
-        # 调用已绑定工具的 LLM，产出新的 AI 消息（可能含 tool_calls）
         response = llm.invoke(state["messages"])
         return {"messages": [response]}
 
@@ -72,28 +82,30 @@ def build_agent(enabled_skill_ids: frozenset[int] | None = None):
     builder.add_node("agent", agent_node)
     builder.add_node("tools", ToolNode(tools))
     builder.add_edge(START, "agent")
-    # agent 之后：LLM 决定调工具 → tools，否则 → END
     builder.add_conditional_edges("agent", tools_condition)
     builder.add_edge("tools", "agent")
 
-    # 无 checkpointer：每次请求传入完整历史，历史唯一来源是 MySQL（控制面无状态）
-    return builder.compile()
+    return builder.compile(), mcp_client
 
 
-# 全局 agent 图缓存：按「用户已启用 skill 集合」分 key，TTL 惰性重建，实现工具热加载。
-# key=None 表示不过滤（全部 skill）；frozenset() 表示该用户未启用任何 skill。
-_GRAPH_LOCK = threading.Lock()
-_graph_cache: dict = {}
+# 全局 agent 图缓存：按「用户已启用 skill 集合 + mcp 集合」分 key，TTL 惰性重建。
+# key 为 (frozenset, frozenset)；None 表示不过滤。
+_graph_lock = asyncio.Lock()
+_graph_cache: dict = {}  # key -> {"graph":..., "at":..., "mcp_client":...}
 GRAPH_TTL = 30.0  # 秒
 
 
-def get_agent_graph(enabled_skill_ids: frozenset[int] | None = None):
-    """获取 agent 图；超过 TTL 后按需重建，从而热加载最新的工具集与已发布 skill。"""
-    key = enabled_skill_ids
+async def get_agent_graph(
+    enabled_skill_ids: frozenset[int] | None = None,
+    enabled_mcp_ids: frozenset[int] | None = None,
+):
+    """获取 agent 图；超过 TTL 后按需重建，从而热加载最新工具集与已发布 skill/mcp。"""
+    key = (enabled_skill_ids, enabled_mcp_ids)
     now = time.time()
-    with _GRAPH_LOCK:
+    async with _graph_lock:
         entry = _graph_cache.get(key)
-        if entry is None or (now - entry[0]) > GRAPH_TTL:
-            entry = (now, build_agent(enabled_skill_ids))
-            _graph_cache[key] = entry
-        return entry[1]
+        if entry is None or (now - entry["at"]) > GRAPH_TTL:
+            # 旧 entry 的 mcp_client 随引用丢弃由 GC 回收（0.3.x 无显式 close）
+            graph, mcp_client = await build_agent(enabled_skill_ids, enabled_mcp_ids)
+            _graph_cache[key] = {"graph": graph, "at": now, "mcp_client": mcp_client}
+        return _graph_cache[key]["graph"]

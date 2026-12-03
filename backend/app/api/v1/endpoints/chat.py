@@ -19,7 +19,7 @@ from app.api.deps import DbSession, get_current_active_user
 from app.crud import conversation as conversation_crud
 from app.models.message import Message
 from app.models.user import User
-from app.models.user_config import UserSkill
+from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
 from app.services.harness import agent as harness_agent
 
@@ -70,7 +70,7 @@ async def chat(
     ]
     lc_messages = harness_agent.to_langchain_messages(history)
 
-    # 当前用户「已安装且启用」的 skill id 集合（M2：按用户过滤工具）
+    # 当前用户「已安装且启用」的 skill / mcp id 集合（按用户过滤工具）
     enabled_rows = (
         await db.execute(
             select(UserSkill).where(
@@ -80,6 +80,16 @@ async def chat(
         )
     ).scalars().all()
     enabled_skill_ids = frozenset(us.skill_id for us in enabled_rows)
+
+    enabled_mcp_rows = (
+        await db.execute(
+            select(UserMcp).where(
+                UserMcp.user_id == current_user.id,
+                UserMcp.enabled.is_(True),
+            )
+        )
+    ).scalars().all()
+    enabled_mcp_ids = frozenset(um.mcp_id for um in enabled_mcp_rows)
 
     async def gen():
         yield _sse(
@@ -95,7 +105,7 @@ async def chat(
         error: str | None = None
         seen_tools: set[str] = set()
         try:
-            async for chunk, _meta in harness_agent.stream(lc_messages, enabled_skill_ids):
+            async for chunk, _meta in harness_agent.stream(lc_messages, enabled_skill_ids, enabled_mcp_ids):
                 if isinstance(chunk, AIMessageChunk):
                     if chunk.content:
                         answer_parts.append(chunk.content)
