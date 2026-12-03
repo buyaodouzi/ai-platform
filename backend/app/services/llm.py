@@ -1,4 +1,4 @@
-"""DeepSeek 大模型调用服务。"""
+"""大模型调用服务：按模型名从管理后台解析配置后调用（OpenAI 兼容协议）。"""
 
 import json
 
@@ -20,17 +20,34 @@ def _effort(reasoning_level: str) -> str:
     return REASONING_EFFORT_MAP.get(reasoning_level, "high")
 
 
+async def _resolve(username: str, model: str) -> dict:
+    """解析模型配置：优先管理后台配置，失败回退到 DeepSeek。"""
+    from app.services import quota
+
+    cfg = await quota.resolve_model(username, model)
+    if cfg and cfg.get("api_base") and cfg.get("api_key"):
+        return cfg
+    return {
+        "provider": "deepseek",
+        "model": model,
+        "api_base": f"{settings.deepseek_base_url.rstrip('/')}/v1",
+        "api_key": settings.deepseek_api_key,
+    }
+
+
 async def chat(
+    username: str,
     model: str,
     messages: list[dict],
     reasoning_level: str = "medium",
 ) -> str:
     """非流式调用，返回完整回复文本。"""
-    url = f"{settings.deepseek_base_url}/chat/completions"
+    cfg = await _resolve(username, model)
+    url = f"{cfg['api_base'].rstrip('/')}/chat/completions"
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(
             url,
-            headers={"Authorization": f"Bearer {settings.deepseek_api_key}"},
+            headers={"Authorization": f"Bearer {cfg['api_key']}"},
             json={
                 "model": model,
                 "messages": messages,
@@ -39,33 +56,36 @@ async def chat(
             },
         )
         if resp.status_code != 200:
-            raise RuntimeError(f"DeepSeek API {resp.status_code}: {resp.text}")
+            raise RuntimeError(f"模型 API {resp.status_code}: {resp.text}")
         data = resp.json()
         return data["choices"][0]["message"]["content"]
 
 
 async def chat_stream(
+    username: str,
     model: str,
     messages: list[dict],
     reasoning_level: str = "medium",
 ):
-    """流式调用，逐段 yield (kind, text)，kind 为 reasoning / content。"""
-    url = f"{settings.deepseek_base_url}/chat/completions"
+    """流式调用，逐段 yield (kind, text)，kind 为 reasoning / content / usage。"""
+    cfg = await _resolve(username, model)
+    url = f"{cfg['api_base'].rstrip('/')}/chat/completions"
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         async with client.stream(
             "POST",
             url,
-            headers={"Authorization": f"Bearer {settings.deepseek_api_key}"},
+            headers={"Authorization": f"Bearer {cfg['api_key']}"},
             json={
                 "model": model,
                 "messages": messages,
                 "reasoning_effort": _effort(reasoning_level),
                 "stream": True,
+                "stream_options": {"include_usage": True},
             },
         ) as resp:
             if resp.status_code != 200:
                 body = (await resp.aread()).decode("utf-8", "ignore")
-                raise RuntimeError(f"DeepSeek API {resp.status_code}: {body}")
+                raise RuntimeError(f"模型 API {resp.status_code}: {body}")
             async for line in resp.aiter_lines():
                 if not line or not line.startswith("data:"):
                     continue
@@ -75,6 +95,10 @@ async def chat_stream(
                 try:
                     obj = json.loads(data)
                 except json.JSONDecodeError:
+                    continue
+                usage = obj.get("usage")
+                if usage:
+                    yield "usage", usage
                     continue
                 delta = obj.get("choices", [{}])[0].get("delta", {})
                 reasoning = delta.get("reasoning_content")

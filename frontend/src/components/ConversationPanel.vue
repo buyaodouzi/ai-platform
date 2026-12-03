@@ -84,9 +84,8 @@
           <!-- 工作区（只读显示） -->
           <span class="workspace-display">{{ currentWorkspaceName }}</span>
 
-          <!-- 大模型选择 -->
+          <!-- 模型选择 -->
           <div class="field-inline">
-            <span class="field-label">模型</span>
             <el-select
               v-model="modelId"
               size="small"
@@ -94,13 +93,12 @@
               class="tool-select"
               @change="onModelChange"
             >
-              <el-option v-for="m in MODELS" :key="m" :label="m" :value="m" />
+              <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
             </el-select>
           </div>
 
           <!-- 思考深度选择 -->
           <div class="field-inline">
-            <span class="field-label">思考深度</span>
             <el-select
               v-model="reasoningLevel"
               size="small"
@@ -143,9 +141,10 @@ import {
   Promotion,
 } from '@element-plus/icons-vue'
 
+import { listModels } from '@/api/models'
 import { updateConversation } from '@/api/conversations'
 import { useConversationStore } from '@/stores/conversation'
-import { MODELS, REASONING_LEVELS } from '@/types'
+import { REASONING_LEVELS } from '@/types'
 
 const store = useConversationStore()
 
@@ -157,7 +156,8 @@ const currentWorkspaceName = computed(
   () => store.current?.workspace_name || '未分组',
 )
 
-const modelId = ref<string>(MODELS[0])
+const modelOptions = ref<string[]>([])
+const modelId = ref<string>('')
 const reasoningLevel = ref<string>('medium')
 
 watch(
@@ -230,6 +230,14 @@ async function onSend() {
 onMounted(async () => {
   await store.loadAll()
   await store.loadInitialConversation()
+  try {
+    modelOptions.value = await listModels()
+    if (!modelId.value && modelOptions.value.length) {
+      modelId.value = modelOptions.value[0]
+    }
+  } catch {
+    modelOptions.value = []
+  }
 })
 </script>
 

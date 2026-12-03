@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <el-dialog
     v-model="store.createDialogVisible"
     title="新增会话"
@@ -17,9 +17,9 @@
         </el-select>
       </el-form-item>
       <el-form-item label="模型">
-        <el-select v-model="form.model">
+        <el-select v-model="form.model" placeholder="请选择模型">
           <el-option
-            v-for="m in MODELS"
+            v-for="m in models"
             :key="m"
             :label="m"
             :value="m"
@@ -35,27 +35,39 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
+import { listModels } from '@/api/models'
 import { useConversationStore } from '@/stores/conversation'
-import { MODELS } from '@/types'
 
 const store = useConversationStore()
 
+const models = ref<string[]>([])
 const form = reactive<{ workspace_id: number | ''; model: string }>({
   workspace_id: '',
-  model: MODELS[0],
+  model: '',
 })
 
-function onOpen() {
+async function onOpen() {
   form.workspace_id = store.workspaces[0]?.id ?? ''
-  form.model = MODELS[0]
+  form.model = ''
+  try {
+    models.value = await listModels()
+    form.model = models.value[0] ?? ''
+  } catch {
+    models.value = []
+    form.model = ''
+  }
 }
 
 async function onConfirm() {
   if (form.workspace_id === '') {
     ElMessage.warning('请选择工作区')
+    return
+  }
+  if (!form.model) {
+    ElMessage.warning('请选择模型')
     return
   }
   await store.newConversation(

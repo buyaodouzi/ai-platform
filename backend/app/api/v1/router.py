@@ -7,6 +7,7 @@ from app.api.v1.endpoints import (
     documents,
     health,
     mcps,
+    models,
     skills,
     users,
     workspaces,
@@ -23,6 +24,7 @@ api_router.include_router(
     workspaces.router, prefix="/workspaces", tags=["workspaces"]
 )
 api_router.include_router(chat.router, tags=["chat"])
+api_router.include_router(models.router, prefix="/models", tags=["models"])
 api_router.include_router(
     documents.router, prefix="/documents", tags=["documents"]
 )

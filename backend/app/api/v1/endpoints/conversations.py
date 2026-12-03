@@ -17,7 +17,7 @@ from app.schemas.conversation import (
     MessageCreate,
     MessageOut,
 )
-from app.services import llm
+from app.services import llm, quota
 
 router = APIRouter()
 
@@ -159,12 +159,20 @@ async def add_message(
                 ),
             }
         )
+        # 1.5 额度校验
+        quota_info = await quota.check(current_user.username)
+        if not quota_info.get("allowed", True):
+            yield _sse({"type": "error", "content": "额度不足"})
+            return
         # 2. 流式：思考过程 + 最终回答
         reasoning_parts: list[str] = []
         answer_parts: list[str] = []
         error: str | None = None
+        usage_prompt = 0
+        usage_completion = 0
         try:
             async for kind, text in llm.chat_stream(
+                username=current_user.username,
                 model=conv.model,
                 messages=history,
                 reasoning_level=conv.reasoning_level,
@@ -172,12 +180,18 @@ async def add_message(
                 if kind == "reasoning":
                     reasoning_parts.append(text)
                     yield _sse({"type": "reasoning", "content": text})
+                elif kind == "usage":
+                    usage_prompt = text.get("prompt_tokens", 0) or 0
+                    usage_completion = text.get("completion_tokens", 0) or 0
                 else:
                     answer_parts.append(text)
                     yield _sse({"type": "delta", "content": text})
         except Exception as exc:  # noqa: BLE001
             error = f"模型调用失败：{exc}"
             yield _sse({"type": "error", "content": error})
+        # 2.5 上报用量
+        if usage_prompt or usage_completion:
+            await quota.consume(current_user.username, conv.model, usage_prompt, usage_completion)
         # 3. 存储助手消息并回传
         full_answer = "".join(answer_parts) or error or ""
         full_reasoning = "".join(reasoning_parts)

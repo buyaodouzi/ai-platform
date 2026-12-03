@@ -26,14 +26,15 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
 
 
-def _build_llm() -> ChatOpenAI:
-    """OpenAI 兼容协议连 DeepSeek（base_url 指向 /v1）。"""
+def _build_llm(model_config: dict) -> ChatOpenAI:
+    """OpenAI 兼容协议连接模型（base_url 含 /v1）。"""
     return ChatOpenAI(
-        model=settings.agent_model,
-        base_url=f"{settings.deepseek_base_url.rstrip('/')}/v1",
-        api_key=settings.deepseek_api_key or "not-configured",
+        model=model_config.get("model", settings.agent_model),
+        base_url=model_config.get("api_base", f"{settings.deepseek_base_url.rstrip('/')}/v1").rstrip("/"),
+        api_key=model_config.get("api_key", settings.deepseek_api_key) or "not-configured",
         temperature=settings.agent_temperature,
         streaming=True,
+        stream_usage=True,
         timeout=120,
         max_retries=1,
     )
@@ -65,11 +66,12 @@ def _active_tools(
 
 
 def build_agent(
+    model_config: dict,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
     tools = _active_tools(enabled_skill_ids, enabled_mcp_ids)
-    llm = _build_llm().bind_tools(tools)
+    llm = _build_llm(model_config).bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
         response = llm.invoke(state["messages"])
@@ -92,15 +94,16 @@ GRAPH_TTL = 30.0  # 秒
 
 
 def get_agent_graph(
+    model_config: dict,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
     """获取 agent 图；超过 TTL 后按需重建，从而热加载最新工具集与已发布 skill/mcp。"""
-    key = (enabled_skill_ids, enabled_mcp_ids)
+    key = (model_config.get("model"), enabled_skill_ids, enabled_mcp_ids)
     now = time.time()
     with _graph_lock:
         entry = _graph_cache.get(key)
         if entry is None or (now - entry[0]) > GRAPH_TTL:
-            entry = (now, build_agent(enabled_skill_ids, enabled_mcp_ids))
+            entry = (now, build_agent(model_config, enabled_skill_ids, enabled_mcp_ids))
             _graph_cache[key] = entry
         return entry[1]

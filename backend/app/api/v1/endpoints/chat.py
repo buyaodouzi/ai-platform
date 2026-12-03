@@ -21,6 +21,7 @@ from app.models.message import Message
 from app.models.user import User
 from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
+from app.services import quota
 from app.services.harness import agent as harness_agent
 
 router = APIRouter()
@@ -101,11 +102,20 @@ async def chat(
             }
         )
 
+        # 额度校验
+        quota_info = await quota.check(current_user.username)
+        if not quota_info.get("allowed", True):
+            yield _sse({"type": "error", "content": "额度不足"})
+            return
+
         answer_parts: list[str] = []
         error: str | None = None
         seen_tools: set[str] = set()
+        total_prompt = 0
+        total_completion = 0
+        model_config = await quota.resolve_model(current_user.username, conv.model) or {}
         try:
-            async for chunk, _meta in harness_agent.stream(lc_messages, enabled_skill_ids, enabled_mcp_ids):
+            async for chunk, _meta in harness_agent.stream(lc_messages, model_config, enabled_skill_ids, enabled_mcp_ids):
                 if isinstance(chunk, AIMessageChunk):
                     if chunk.content:
                         answer_parts.append(chunk.content)
@@ -115,6 +125,10 @@ async def chat(
                         if name and name not in seen_tools:
                             seen_tools.add(name)
                             yield _sse({"type": "tool_call", "name": name})
+                    usage = getattr(chunk, "usage_metadata", None)
+                    if usage:
+                        total_prompt += usage.get("input_tokens", 0) or 0
+                        total_completion += usage.get("output_tokens", 0) or 0
                 elif isinstance(chunk, ToolMessage):
                     yield _sse(
                         {
@@ -126,6 +140,10 @@ async def chat(
         except Exception as exc:  # noqa: BLE001
             error = f"Agent 调用失败：{exc}"
             yield _sse({"type": "error", "content": error})
+
+        # 上报用量
+        if total_prompt or total_completion:
+            await quota.consume(current_user.username, conv.model, total_prompt, total_completion)
 
         # 3. 落库助手消息
         full_answer = "".join(answer_parts) or error or ""
