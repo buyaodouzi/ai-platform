@@ -37,7 +37,7 @@ async def run(
     enabled_mcp_ids: frozenset[int] | None = None,
 ) -> AIMessage:
     """非流式：跑完整张图，返回最终 AI 消息。"""
-    graph = await get_agent_graph(enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(enabled_skill_ids, enabled_mcp_ids)
     result = await graph.ainvoke({"messages": messages})
     return result["messages"][-1]
 
@@ -48,7 +48,7 @@ async def stream(
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
     """流式：逐 chunk 产出 (message_chunk, metadata)，由端点层组装 SSE。"""
-    graph = await get_agent_graph(enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(enabled_skill_ids, enabled_mcp_ids)
     async for chunk, meta in graph.astream(
         {"messages": messages}, stream_mode="messages"
     ):

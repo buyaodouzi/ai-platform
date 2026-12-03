@@ -6,7 +6,7 @@ P1 抽成独立 harness-runtime 镜像后，本文件仍是核心。
 """
 from __future__ import annotations
 
-import asyncio
+import threading
 import time
 from typing import Annotated, TypedDict
 
@@ -39,11 +39,11 @@ def _build_llm() -> ChatOpenAI:
     )
 
 
-async def _active_tools(
+def _active_tools(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
-) -> tuple[list, object | None]:
-    """汇总内置工具 + 已发布 skill 工具 + 已发布 MCP 工具。返回 (tools, mcp_client)。"""
+) -> list:
+    """汇总内置工具 + 已发布 skill 工具 + 已发布 MCP 工具。"""
     import os
 
     import httpx
@@ -60,18 +60,15 @@ async def _active_tools(
         pass  # 失败回退：内置工具全部启用
 
     tools.extend(build_skill_tools(enabled_skill_ids))
-
-    mcp_tools, mcp_client = await build_mcp_tools(enabled_mcp_ids)
-    tools.extend(mcp_tools)
-    return tools, mcp_client
+    tools.extend(build_mcp_tools(enabled_mcp_ids))
+    return tools
 
 
-async def build_agent(
+def build_agent(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
-    """构建并编译 LangGraph 图，返回 (graph, mcp_client)。"""
-    tools, mcp_client = await _active_tools(enabled_skill_ids, enabled_mcp_ids)
+    tools = _active_tools(enabled_skill_ids, enabled_mcp_ids)
     llm = _build_llm().bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
@@ -85,27 +82,25 @@ async def build_agent(
     builder.add_conditional_edges("agent", tools_condition)
     builder.add_edge("tools", "agent")
 
-    return builder.compile(), mcp_client
+    return builder.compile()
 
 
 # 全局 agent 图缓存：按「用户已启用 skill 集合 + mcp 集合」分 key，TTL 惰性重建。
-# key 为 (frozenset, frozenset)；None 表示不过滤。
-_graph_lock = asyncio.Lock()
-_graph_cache: dict = {}  # key -> {"graph":..., "at":..., "mcp_client":...}
+_graph_lock = threading.Lock()
+_graph_cache: dict = {}
 GRAPH_TTL = 30.0  # 秒
 
 
-async def get_agent_graph(
+def get_agent_graph(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
     """获取 agent 图；超过 TTL 后按需重建，从而热加载最新工具集与已发布 skill/mcp。"""
     key = (enabled_skill_ids, enabled_mcp_ids)
     now = time.time()
-    async with _graph_lock:
+    with _graph_lock:
         entry = _graph_cache.get(key)
-        if entry is None or (now - entry["at"]) > GRAPH_TTL:
-            # 旧 entry 的 mcp_client 随引用丢弃由 GC 回收（0.3.x 无显式 close）
-            graph, mcp_client = await build_agent(enabled_skill_ids, enabled_mcp_ids)
-            _graph_cache[key] = {"graph": graph, "at": now, "mcp_client": mcp_client}
-        return _graph_cache[key]["graph"]
+        if entry is None or (now - entry[0]) > GRAPH_TTL:
+            entry = (now, build_agent(enabled_skill_ids, enabled_mcp_ids))
+            _graph_cache[key] = entry
+        return entry[1]

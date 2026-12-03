@@ -28,10 +28,6 @@ langgraph>=0.2.0
 langchain-core>=0.3.0
 langchain-openai>=0.2.0
 
-# MCP（Model Context Protocol）客户端：连接 stdio/http MCP 服务器，加载其 tools
-mcp>=1.0.0
-langchain-mcp-adapters>=0.3.0
-
 # RAG（向量库 + 切分 + 文档解析）
 qdrant-client>=1.9.0
 langchain-text-splitters>=0.3.0
