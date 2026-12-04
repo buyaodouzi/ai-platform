@@ -34,6 +34,9 @@ export function createConversation(payload: {
   workspace_id?: number
   model?: string
   reasoning_level?: string
+  mode?: string
+  agent_id?: number
+  agent_name?: string
 }) {
   return http.post<Conversation>('/conversations', payload).then((r) => r.data)
 }
@@ -45,6 +48,9 @@ export function updateConversation(
     workspace_id?: number
     model?: string
     reasoning_level?: string
+    mode?: string
+    agent_id?: number
+    agent_name?: string
   },
 ) {
   return http

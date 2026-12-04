@@ -66,6 +66,9 @@ async def create_conversation(
             "workspace_id": workspace_id,
             "model": payload.model,
             "reasoning_level": payload.reasoning_level,
+            "mode": payload.mode,
+            "agent_id": payload.agent_id,
+            "agent_name": payload.agent_name,
         },
     )
     return await conversation_crud.get_with_relations(db, conv.id)

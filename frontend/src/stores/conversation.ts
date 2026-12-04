@@ -96,10 +96,19 @@ export const useConversationStore = defineStore('conversation', () => {
     }
   }
 
-  async function newConversation(workspaceId?: number, model?: string) {
+  async function newConversation(
+    workspaceId?: number,
+    model?: string,
+    mode?: string,
+    agentId?: number,
+    agentName?: string,
+  ) {
     const conv = await createConversation({
       workspace_id: workspaceId,
       model,
+      mode,
+      agent_id: agentId,
+      agent_name: agentName,
     })
     current.value = conv
     messages.value = []

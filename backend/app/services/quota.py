@@ -38,6 +38,19 @@ async def list_models(username: str) -> list[str]:
     return []
 
 
+async def list_agents() -> list[dict]:
+    """获取管理后台已启用的 agent 列表；失败返回空列表。"""
+    url = f"{_AGENT_KB_BASE_URL}/agents"
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            resp = await client.get(url, headers=_headers())
+        if resp.status_code == 200:
+            return [a for a in resp.json() if a.get("enabled") == 1]
+    except Exception:
+        pass
+    return []
+
+
 async def resolve_model(username: str, model: str) -> dict | None:
     """解析模型配置（api_base + api_key）；失败返回 None。"""
     url = f"{_AGENT_KB_BASE_URL}/llm/quota/model-config"

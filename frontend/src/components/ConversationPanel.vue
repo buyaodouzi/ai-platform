@@ -84,36 +84,42 @@
           <!-- 工作区（只读显示） -->
           <span class="workspace-display">{{ currentWorkspaceName }}</span>
 
-          <!-- 模型选择 -->
-          <div class="field-inline">
-            <el-select
-              v-model="modelId"
-              size="small"
-              placeholder="模型"
-              class="tool-select"
-              @change="onModelChange"
-            >
-              <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
-            </el-select>
-          </div>
+          <template v-if="isAgentMode">
+            <!-- 智能体模式：静态显示，不可更改 -->
+            <span class="agent-display">🤖 {{ store.current?.agent_name || '智能体' }}</span>
+          </template>
+          <template v-else>
+            <!-- 模型选择 -->
+            <div class="field-inline">
+              <el-select
+                v-model="modelId"
+                size="small"
+                placeholder="模型"
+                class="tool-select"
+                @change="onModelChange"
+              >
+                <el-option v-for="m in modelOptions" :key="m" :label="m" :value="m" />
+              </el-select>
+            </div>
 
-          <!-- 思考深度选择 -->
-          <div class="field-inline">
-            <el-select
-              v-model="reasoningLevel"
-              size="small"
-              placeholder="思考深度"
-              class="reasoning-select"
-              @change="onReasoningChange"
-            >
-              <el-option
-                v-for="r in REASONING_LEVELS"
-                :key="r.value"
-                :label="r.label"
-                :value="r.value"
-              />
-            </el-select>
-          </div>
+            <!-- 思考深度选择 -->
+            <div class="field-inline">
+              <el-select
+                v-model="reasoningLevel"
+                size="small"
+                placeholder="思考深度"
+                class="reasoning-select"
+                @change="onReasoningChange"
+              >
+                <el-option
+                  v-for="r in REASONING_LEVELS"
+                  :key="r.value"
+                  :label="r.label"
+                  :value="r.value"
+                />
+              </el-select>
+            </div>
+          </template>
         </div>
 
         <!-- 发送图标 -->
@@ -155,6 +161,7 @@ const currentTitle = computed(() => store.current?.title || '新对话')
 const currentWorkspaceName = computed(
   () => store.current?.workspace_name || '未分组',
 )
+const isAgentMode = computed(() => store.current?.mode === 'agent')
 
 const modelOptions = ref<string[]>([])
 const modelId = ref<string>('')
@@ -446,6 +453,14 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 84px;
+}
+.agent-display {
+  font-size: 13px;
+  color: var(--el-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
 }
 .tool-select,
 .reasoning-select {

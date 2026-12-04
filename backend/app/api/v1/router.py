@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    agents,
     auth,
     chat,
     conversations,
@@ -25,6 +26,7 @@ api_router.include_router(
 )
 api_router.include_router(chat.router, tags=["chat"])
 api_router.include_router(models.router, prefix="/models", tags=["models"])
+api_router.include_router(agents.router, prefix="/agents", tags=["agents"])
 api_router.include_router(
     documents.router, prefix="/documents", tags=["documents"]
 )

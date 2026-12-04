@@ -17,7 +17,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.core.config import settings
 from app.services.harness.mcp_tools import build_mcp_tools
-from app.services.harness.tools import TOOLS, build_skill_tools
+from app.services.harness.tools import build_builtin_tools, build_skill_tools
 
 
 class AgentState(TypedDict):
@@ -44,22 +44,8 @@ def _active_tools(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ) -> list:
-    """汇总内置工具 + 已发布 skill 工具 + 已发布 MCP 工具。"""
-    import os
-
-    import httpx
-
-    url = os.getenv("KB_TOOLS_URL", "http://host.docker.internal:8001/api/v1/tools")
-    key = os.getenv("KB_SERVICE_API_KEY", "kb-internal-9f8e7d6c5b4a")
-    tools: list = list(TOOLS)
-    try:
-        resp = httpx.get(url, headers={"Authorization": f"Bearer {key}"}, timeout=10)
-        if resp.status_code == 200:
-            codes = {t.get("code") for t in resp.json()}
-            tools = [t for t in TOOLS if t.name in codes]
-    except Exception:
-        pass  # 失败回退：内置工具全部启用
-
+    """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具。"""
+    tools: list = build_builtin_tools()
     tools.extend(build_skill_tools(enabled_skill_ids))
     tools.extend(build_mcp_tools(enabled_mcp_ids))
     return tools

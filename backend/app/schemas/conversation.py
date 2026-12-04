@@ -32,6 +32,9 @@ class ConversationCreate(BaseModel):
     workspace_id: int | None = None
     model: str = DEFAULT_MODEL
     reasoning_level: str = DEFAULT_REASONING_LEVEL
+    mode: str = "model"
+    agent_id: int | None = None
+    agent_name: str | None = None
 
 
 class ConversationUpdate(BaseModel):
@@ -39,6 +42,9 @@ class ConversationUpdate(BaseModel):
     workspace_id: int | None = None
     model: str | None = None
     reasoning_level: str | None = None
+    mode: str | None = None
+    agent_id: int | None = None
+    agent_name: str | None = None
 
 
 class ConversationOut(BaseModel):
@@ -51,6 +57,9 @@ class ConversationOut(BaseModel):
     workspace_name: str | None = None
     model: str
     reasoning_level: str
+    mode: str = "model"
+    agent_id: int | None = None
+    agent_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

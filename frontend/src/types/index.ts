@@ -115,6 +115,9 @@ export interface Conversation {
   workspace_name?: string | null
   model: string
   reasoning_level: string
+  mode: string
+  agent_id?: number | null
+  agent_name?: string | null
   created_at: string
   updated_at: string
   messages?: Message[]

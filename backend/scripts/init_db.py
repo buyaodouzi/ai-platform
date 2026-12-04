@@ -46,6 +46,26 @@ def _migrate(sync_conn) -> None:
             "ALTER TABLE conversations ADD COLUMN reasoning_level VARCHAR(32) "
             "NOT NULL DEFAULT 'medium'"
         )
+    if "mode" not in cols:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE conversations ADD COLUMN mode VARCHAR(16) "
+            "NOT NULL DEFAULT 'model'"
+        )
+    if "agent_id" not in cols:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE conversations ADD COLUMN agent_id INT NULL"
+        )
+    if "agent_name" not in cols:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE conversations ADD COLUMN agent_name VARCHAR(128) NULL"
+        )
+    # agent_id 指向管理后台 agent（跨服务），不应有本地外键；移除历史遗留外键
+    try:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE conversations DROP FOREIGN KEY fk_conversations_agent"
+        )
+    except Exception:
+        pass
     # messages 表：思考过程列
     if "messages" in insp.get_table_names():
         msg_cols = [c["name"] for c in insp.get_columns("messages")]
