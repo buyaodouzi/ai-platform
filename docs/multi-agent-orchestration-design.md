@@ -267,6 +267,63 @@ SSE 事件建议：`plan`（主管拆解）、`step_start`、`step_done`、`fina
 | 上下文膨胀 | 主管只下发「子任务指令」，不回灌全部中间结果；worker 只拿必要上下文 |
 | 幻觉在中间步骤放大 | 关键步骤 + 人机审批；评估覆盖中间产物 |
 
+## 11. 后续任务记录（TODO / Roadmap）
+
+> 状态：MVP 已实现并验证（控制面定义 → 运行面主管编排 → 流式 + 人机审批 → 运行记录落库）。以下为待办。
+
+| # | 任务 | 说明 | 优先级 |
+| --- | --- | --- | --- |
+| 1 | 运行记录可视化 | 管理后台编排页加「运行历史 + 每步 trace」视图（后端 `GET /orchestrations/runs/{id}` 已就绪，缺前端） | 高 |
+| 2 | approve 后更新 run 状态 | 审批通过把 run 从 `interrupted` → `success`（需加 `PATCH /orchestrations/runs/{id}`） | 中 |
+| 3 | 按步精确扣费 + 预算强制 | 每个 worker 调用后 `consume`，超 `budget_points` 提前终止（当前仅入口 check，total_points=0） | 高 |
+| 4 | 成员按 tool_ids 过滤工具 | 当前成员绑定所有 enabled 内置工具，应按 `agent.tool_ids` 精确过滤 | 中 |
+| 5 | 并行执行无依赖 worker | 主管拆解时标记依赖，无依赖 worker 并行跑（降延迟） | 中 |
+| 6 | 人机审批草稿持久化 | `_PENDING` 进程内字典 → Redis/DB（重启不丢、多实例） | 中 |
+| 7 | 多 Agent 评估基线 | 复用评估模块，新增「主管路由准确率 / 成员正确率 / 成本 / 延迟」用例 | 中 |
+| 8 | 成员失败降级 | worker 失败 → 主管补位 / 重试 / 跳过，避免整run失败 | 中 |
+| 9 | 上下文压缩 | 多轮历史过长时摘要压缩，避免 token 膨胀 | 低 |
+| 10 | Handoff / Swarm 动态路由 | Phase 3：客服路由、动态协作 | 低 |
+
+## 12. 生产化优化清单（联网调研补充）
+
+> 来源：[Blaxel 多 Agent 基础设施七层](https://blaxel.ai/blog/multi-agent-ai-infrastructure)、[MAST 失败模式分类](https://arxiv.org/abs/2503.13657)、[Anthropic 多 Agent 研究系统](https://www.anthropic.com/research/multi-agent-research-system)。
+
+### 12.1 从单 Agent 扩展到多 Agent，基础设施要补的七层
+
+| 层 | 作用 | 本项目现状 |
+| --- | --- | --- |
+| 编排 | 分解/路由/排序 | ✅ supervisor 已实现 |
+| 执行环境隔离 | 每个 worker 独立沙箱，防错误扩散 | ❌ 未做（成员都在进程内跑） |
+| 共享状态/记忆 | 单写者、交接带类型化 schema | ⚠️ 只有 messages，无文件/记忆 |
+| 消息/交接协议 | typed schema（任务/输入/期望输出/状态） | ⚠️ 计划是 JSON，但无 schema 校验 |
+| 身份/密钥/权限 | per-agent 凭据 + egress 白名单 + 审批门 | ⚠️ 只有审批门，凭据未隔离 |
+| 可观测/追踪 | OpenTelemetry `invoke_agent`/`execute_tool` span，可回放 | ⚠️ 有 run/step 表，无 OTEL |
+| 成本控制/限流 | 每 Agent turn cap + token budget | ❌ 仅入口额度 check |
+
+### 12.2 常见失败模式（MAST 14 种，重点 6 种）
+
+| 失败模式 | 后果 | 缓解 |
+| --- | --- | --- |
+| 错误级联 | 上游小错成为下游输入，逐级放大 | 每步交接验证 + 全链路 trace |
+| 交接丢上下文 | 下一个 Agent 看不到历史 | typed handoff schema（带输入/期望输出） |
+| 无限循环 | 重试/工具迭代无界 | turn cap + `recursion_limit` + token budget |
+| 并行写冲突 | 多写者 last-write-wins | 单写者规则（每份产物一个写入者） |
+| 权限过大（confused deputy） | 被劫持 worker 用自身凭据越权 | per-agent 凭据 + egress 白名单 + 审批门 |
+| 提前终止 | Agent 未达标就结束 | 加「目标完整性/验证」节点（mission keeper） |
+
+### 12.3 成本事实
+
+- 多 Agent 系统 ≈ **15 倍 token**（相对单轮聊天，Anthropic 实测）。
+- 无限重试/工具迭代/多 Agent 群聊占了 agentic loop 问题 **69.1%**；API 成本耗尽占 95.6%。
+- **结论**：不要依赖框架默认值，每个 Agent 显式设 turn cap + token budget。
+
+### 12.4 落地优先级建议（结合本项目）
+
+1. **先补成本控制**（#3 预算强制 + turn cap）——多 Agent 成本是单 Agent 的 15 倍，最容易失控。
+2. **再补失败降级 + 验证节点**（#8 + mission keeper）——防错误级联与提前终止。
+3. **然后并行 + 上下文压缩**（#5/#9）——降延迟、控 token。
+4. **长期：隔离 + 凭据**（七层里执行/身份两层）——有生成代码或高权限工具时再上。
+
 ---
 
-*参考：[LLM 多 Agent 编排综述 (Future Internet 2026)](https://scholar.google.com/scholar_lookup?title=LLM-Based+Multi-Agent+Orchestration:+A+Survey+of+Frameworks,+Communication+Protocols,+and+Emerging+Patterns&author=Zhu,+Y.&publication_year=2026&journal=Future+Internet&volume=18&pages=326&doi=10.3390/fi18060326)、[Atlan 多 Agent 协作模式](https://atlan.com/know/multi-agent-coordination-patterns/)、[Arize 框架对比](https://arize.com/ai-agents/agent-frameworks/)、[OpenAI 编排与交接](https://developers.openai.com/api/docs/guides/agents/orchestration)、[AWS 评估先行](https://aws.amazon.com/cn/blogs/china/part-1-enterprise-intelligent-why-evaluation/)。*
+*参考：[LLM 多 Agent 编排综述 (Future Internet 2026)](https://scholar.google.com/scholar_lookup?title=LLM-Based+Multi-Agent+Orchestration:+A+Survey+of+Frameworks,+Communication+Protocols,+and+Emerging+Patterns&author=Zhu,+Y.&publication_year=2026&journal=Future+Internet&volume=18&pages=326&doi=10.3390/fi18060326)、[Atlan 多 Agent 协作模式](https://atlan.com/know/multi-agent-coordination-patterns/)、[Arize 框架对比](https://arize.com/ai-agents/agent-frameworks/)、[OpenAI 编排与交接](https://developers.openai.com/api/docs/guides/agents/orchestration)、[AWS 评估先行](https://aws.amazon.com/cn/blogs/china/part-1-enterprise-intelligent-why-evaluation/)、[Blaxel 多 Agent 基础设施七层](https://blaxel.ai/blog/multi-agent-ai-infrastructure)、[MAST 失败模式](https://arxiv.org/abs/2503.13657)、[Anthropic 多 Agent 研究](https://www.anthropic.com/research/multi-agent-research-system)。*
