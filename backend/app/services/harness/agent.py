@@ -43,6 +43,26 @@ async def run(
     return result["messages"][-1]
 
 
+async def run_with_usage(
+    messages: list,
+    model_config: dict,
+    enabled_skill_ids: frozenset[int] | None = None,
+    enabled_mcp_ids: frozenset[int] | None = None,
+) -> tuple[str, dict]:
+    """非流式：跑完整张图，返回 (最终文本, 累计 token 用量)。"""
+    graph = get_agent_graph(model_config, enabled_skill_ids, enabled_mcp_ids)
+    result = await graph.ainvoke({"messages": messages})
+    last = result["messages"][-1]
+    text = last.content if hasattr(last, "content") else str(last)
+    usage = {"prompt_tokens": 0, "completion_tokens": 0}
+    for m in result["messages"]:
+        u = getattr(m, "usage_metadata", None)
+        if u:
+            usage["prompt_tokens"] += u.get("input_tokens", 0) or 0
+            usage["completion_tokens"] += u.get("output_tokens", 0) or 0
+    return text, usage
+
+
 async def stream(
     messages: list,
     model_config: dict,

@@ -76,6 +76,7 @@ async def orchestrate(
         plan: list[dict] = []
         steps: list[dict] = []
         final_text: str | None = None
+        total_points: float = 0.0
         error: str | None = None
 
         try:
@@ -98,9 +99,18 @@ async def orchestrate(
                     for s in steps:
                         if s["step_no"] == data["step"]:
                             s["output"] = data.get("output") or ""
+                    if "points" in data:
+                        total_points = data["points"]
                     yield _sse({"type": "step_done", **data})
                 elif event == "final":
                     final_text = data["content"]
+                    total_points = data.get("total_points", total_points)
+                elif event == "budget_exceeded":
+                    total_points = data.get("total_points", total_points)
+                    budget = data.get("budget", 0)
+                    error = f"超出编排预算（已用 {total_points:.4f} / 上限 {budget} 积分）"
+                    yield _sse({"type": "error", "content": error})
+                    break
         except Exception as exc:  # noqa: BLE001
             error = f"编排执行失败：{exc}"
             yield _sse({"type": "error", "content": error})
@@ -108,7 +118,7 @@ async def orchestrate(
         latency = int((time.monotonic() - start) * 1000)
         human_review = bool(orch.get("human_review"))
         status = "failed" if error else ("interrupted" if (final_text and human_review) else "success")
-        # 回写运行记录（plan + 每步 trace + 输出 + 状态），打通可观测
+        # 回写运行记录（plan + 每步 trace + 输出 + 状态 + 积分），打通可观测
         await orch_svc.record_run(conv.orchestration_id, {
             "conversation_id": conversation_id,
             "trace_id": f"orch-{conversation_id}-{int(time.time() * 1000)}",
@@ -117,7 +127,7 @@ async def orchestrate(
             "plan": plan,
             "status": status,
             "latency_ms": latency,
-            "total_points": 0,
+            "total_points": total_points,
             "error_msg": error,
             "steps": steps,
         })

@@ -10,7 +10,7 @@ import os
 import re
 
 import httpx
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.services import llm, quota
 from app.services.harness import agent as harness_agent
@@ -98,17 +98,27 @@ def _parse_plan(raw: str) -> list[dict]:
     return []
 
 
-async def _plan(username: str, model: str, members: list[dict], user_request: str) -> list[dict]:
+async def _consume(username: str, model: str, usage: dict) -> float:
+    """上报用量并返回本次扣减积分。"""
+    return await quota.consume(
+        username,
+        model,
+        usage.get("prompt_tokens", 0) or 0,
+        usage.get("completion_tokens", 0) or 0,
+    )
+
+
+async def _plan(username: str, model: str, members: list[dict], user_request: str) -> tuple[list[dict], dict]:
     member_desc = "\n".join(
         f"- id={m['agent']['id']} name={m['agent']['name']} desc={m['agent'].get('description') or ''}"
         for m in members
     )
     prompt = _PLAN_PROMPT.format(members=member_desc, user_request=user_request)
-    raw = await llm.chat(username, model, [{"role": "user", "content": prompt}])
-    return _parse_plan(raw)
+    raw, pt, ct = await llm.chat_with_usage(username, model, [{"role": "user", "content": prompt}])
+    return _parse_plan(raw), {"prompt_tokens": pt, "completion_tokens": ct}
 
 
-async def _run_member(username: str, member: dict, instruction: str) -> str:
+async def _run_member(username: str, member: dict, instruction: str) -> tuple[str, dict, str]:
     agent = member.get("agent") or {}
     model = agent.get("model") or "deepseek-v4-flash"
     cfg = await quota.resolve_model(username, model) or {}
@@ -119,43 +129,72 @@ async def _run_member(username: str, member: dict, instruction: str) -> str:
         HumanMessage(content=instruction),
     ]
     try:
-        result: AIMessage = await harness_agent.run(msgs, cfg, skill_ids, mcp_ids)
-        return result.content if hasattr(result, "content") else str(result)
+        text, usage = await harness_agent.run_with_usage(msgs, cfg, skill_ids, mcp_ids)
+        return text, usage, model
     except Exception as exc:  # noqa: BLE001
-        return f"成员执行失败：{exc}"
+        return f"成员执行失败：{exc}", {"prompt_tokens": 0, "completion_tokens": 0}, model
 
 
-async def _aggregate(username: str, model: str, user_request: str, results: list[dict]) -> str:
+async def _aggregate(username: str, model: str, user_request: str, results: list[dict]) -> tuple[str, dict]:
     results_text = "\n\n".join(
         f"[{r['agent']}] 任务：{r['instruction']}\n结果：{r['output']}" for r in results
     )
     prompt = _AGG_PROMPT.format(user_request=user_request, results=results_text)
-    return await llm.chat(username, model, [{"role": "user", "content": prompt}])
+    final, pt, ct = await llm.chat_with_usage(username, model, [{"role": "user", "content": prompt}])
+    return final, {"prompt_tokens": pt, "completion_tokens": ct}
 
 
 async def run_supervisor(username: str, orch: dict, user_request: str):
-    """主管编排主流程：yield (event_type, payload)。"""
+    """主管编排主流程：yield (event_type, payload)。
+
+    事件：plan / step_start / step_done / final / budget_exceeded
+    - final payload 含 total_points（累计积分）
+    - budget_exceeded 表示累计积分已达到编排预算上限（budget_points）
+    """
     supervisor = orch.get("supervisor") or {}
     members = [m for m in orch.get("members", []) if m.get("enabled", 1) and m.get("agent")]
     sup_model = supervisor.get("model") or "deepseek-v4-flash"
+    budget = orch.get("budget_points") or 0  # 0 = 不限
+    total_points = 0.0
 
-    plan = await _plan(username, sup_model, members, user_request)
+    def _over_budget() -> bool:
+        return budget > 0 and total_points >= budget
+
+    # 1. 主管拆解
+    plan, usage = await _plan(username, sup_model, members, user_request)
+    total_points += await _consume(username, sup_model, usage)
     yield "plan", {"steps": plan}
+    if _over_budget():
+        yield "budget_exceeded", {"total_points": total_points, "budget": budget}
+        return
 
+    # 2. 成员执行
     results: list[dict] = []
     for i, step in enumerate(plan):
+        if _over_budget():
+            yield "budget_exceeded", {"total_points": total_points, "budget": budget}
+            return
         member = _find_member(members, step.get("agent_id"))
         instruction = step.get("instruction") or ""
         if member is None:
             continue
         name = member["agent"].get("name") or f"Agent#{member['agent_id']}"
         yield "step_start", {"step": i + 1, "agent_id": member["agent_id"], "agent": name, "instruction": instruction}
-        output = await _run_member(username, member, instruction)
+        output, usage, model = await _run_member(username, member, instruction)
+        total_points += await _consume(username, model, usage)
         results.append({"agent": name, "instruction": instruction, "output": output})
-        yield "step_done", {"step": i + 1, "agent_id": member["agent_id"], "agent": name, "output": output}
+        yield "step_done", {
+            "step": i + 1, "agent_id": member["agent_id"], "agent": name, "output": output,
+            "points": total_points,
+        }
+        if _over_budget():
+            yield "budget_exceeded", {"total_points": total_points, "budget": budget}
+            return
 
-    final = await _aggregate(username, sup_model, user_request, results)
-    yield "final", {"content": final}
+    # 3. 汇总
+    final, usage = await _aggregate(username, sup_model, user_request, results)
+    total_points += await _consume(username, sup_model, usage)
+    yield "final", {"content": final, "total_points": total_points}
 
 
 async def record_run(orch_id: int, run: dict) -> None:

@@ -64,12 +64,12 @@ async def resolve_model(username: str, model: str) -> dict | None:
     return None
 
 
-async def consume(username: str, model: str, prompt_tokens: int, completion_tokens: int) -> None:
-    """上报用量并扣减；失败不影响主流程。"""
+async def consume(username: str, model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    """上报用量并扣减额度；返回本次扣减积分，失败返回 0（不影响主流程）。"""
     url = f"{_AGENT_KB_BASE_URL}/llm/quota/consume"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            await client.post(
+            resp = await client.post(
                 url,
                 json={
                     "username": username,
@@ -79,5 +79,8 @@ async def consume(username: str, model: str, prompt_tokens: int, completion_toke
                 },
                 headers=_headers(),
             )
+        if resp.status_code == 200:
+            return float(resp.json().get("points") or 0)
     except Exception:
         pass
+    return 0.0

@@ -61,6 +61,38 @@ async def chat(
         return data["choices"][0]["message"]["content"]
 
 
+async def chat_with_usage(
+    username: str,
+    model: str,
+    messages: list[dict],
+    reasoning_level: str = "medium",
+) -> tuple[str, int, int]:
+    """非流式调用，返回 (回复文本, prompt_tokens, completion_tokens)。"""
+    cfg = await _resolve(username, model)
+    url = f"{cfg['api_base'].rstrip('/')}/chat/completions"
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        resp = await client.post(
+            url,
+            headers={"Authorization": f"Bearer {cfg['api_key']}"},
+            json={
+                "model": model,
+                "messages": messages,
+                "reasoning_effort": _effort(reasoning_level),
+                "stream": False,
+            },
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"模型 API {resp.status_code}: {resp.text}")
+        data = resp.json()
+        usage = data.get("usage") or {}
+        content = data["choices"][0]["message"]["content"]
+        return (
+            content,
+            usage.get("prompt_tokens", 0) or 0,
+            usage.get("completion_tokens", 0) or 0,
+        )
+
+
 async def chat_stream(
     username: str,
     model: str,
