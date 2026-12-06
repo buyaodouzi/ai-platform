@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -175,41 +176,43 @@ async def run_supervisor(username: str, orch: dict, user_request: str):
         yield "budget_exceeded", {"total_points": total_points, "budget": budget}
         return
 
-    # 2. 成员执行
-    results: list[dict] = []
+    # 2. 成员执行（并行：无依赖 worker 同时跑，降延迟）
+    steps_info: list[tuple] = []
     for i, step in enumerate(plan):
-        if _over_budget():
-            yield "budget_exceeded", {"total_points": total_points, "budget": budget}
-            return
         member = _find_member(members, step.get("agent_id"))
         instruction = step.get("instruction") or ""
         if member is None:
             continue
         name = member["agent"].get("name") or f"Agent#{member['agent_id']}"
+        steps_info.append((i + 1, member, instruction, name))
         yield "step_start", {"step": i + 1, "agent_id": member["agent_id"], "agent": name, "instruction": instruction}
 
+    async def _run_one(step_no: int, member: dict, instruction: str, name: str) -> dict:
         output, usage, model, failed = await _run_member(username, member, instruction)
-        total_points += await _consume(username, model, usage)
-
+        pts = await _consume(username, model, usage)
         if failed:
-            # 降级：成员失败，主管补位回答该子任务
             try:
                 backfill, bu_pt, bu_ct = await llm.chat_with_usage(
-                    username, sup_model,
-                    [{"role": "user", "content": instruction}],
+                    username, sup_model, [{"role": "user", "content": instruction}],
                 )
-                total_points += await _consume(
-                    username, sup_model,
-                    {"prompt_tokens": bu_pt, "completion_tokens": bu_ct},
-                )
+                pts += await _consume(username, sup_model, {"prompt_tokens": bu_pt, "completion_tokens": bu_ct})
                 output = f"[降级] 成员「{name}」执行失败，由主管补位：\n{backfill}"
             except Exception as bexc:  # noqa: BLE001
                 output = f"[降级] 成员「{name}」执行失败，主管补位也失败：{bexc}"
+        return {
+            "step_no": step_no, "agent_id": member["agent_id"], "name": name,
+            "instruction": instruction, "output": output, "failed": failed, "points": pts,
+        }
 
-        results.append({"agent": name, "instruction": instruction, "output": output, "failed": failed})
+    raw = await asyncio.gather(*[_run_one(*si) for si in steps_info]) if steps_info else []
+
+    results: list[dict] = []
+    for r in raw:
+        total_points += r["points"]
+        results.append({"agent": r["name"], "instruction": r["instruction"], "output": r["output"], "failed": r["failed"]})
         yield "step_done", {
-            "step": i + 1, "agent_id": member["agent_id"], "agent": name,
-            "output": output, "failed": failed, "points": total_points,
+            "step": r["step_no"], "agent_id": r["agent_id"], "agent": r["name"],
+            "output": r["output"], "failed": r["failed"], "points": total_points,
         }
         if _over_budget():
             yield "budget_exceeded", {"total_points": total_points, "budget": budget}
