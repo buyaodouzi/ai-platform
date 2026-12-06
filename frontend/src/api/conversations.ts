@@ -11,10 +11,18 @@ export interface StreamEvent {
     | 'error'
     | 'tool_call'
     | 'tool_result'
+    | 'plan'
+    | 'step_start'
+    | 'step_done'
+    | 'approval_request'
   message?: Message
   content?: string
   name?: string
   output?: string
+  steps?: Array<{ agent_id: number; instruction: string }>
+  step?: number
+  agent?: string
+  instruction?: string
 }
 
 export function listConversations(search?: string) {
@@ -37,6 +45,8 @@ export function createConversation(payload: {
   mode?: string
   agent_id?: number
   agent_name?: string
+  orchestration_id?: number
+  orchestration_name?: string
 }) {
   return http.post<Conversation>('/conversations', payload).then((r) => r.data)
 }
@@ -125,4 +135,30 @@ export function streamChat(
   onEvent: (event: StreamEvent) => void,
 ) {
   return streamSse(`/conversations/${id}/chat`, { content }, onEvent)
+}
+
+export function streamOrchestrate(
+  id: number,
+  content: string,
+  onEvent: (event: StreamEvent) => void,
+) {
+  return streamSse(`/conversations/${id}/orchestrate`, { content }, onEvent)
+}
+
+export function approveOrchestration(id: number, approved: boolean) {
+  return http
+    .post<{ ok: boolean; rejected?: boolean; message?: Message }>(
+      `/conversations/${id}/approval`,
+      { approved },
+    )
+    .then((r) => r.data)
+}
+
+export interface OrchestrationItem {
+  id: number
+  name: string
+  description: string | null
+}
+export function listOrchestrations() {
+  return http.get<OrchestrationItem[]>('/orchestrations').then((r) => r.data)
 }

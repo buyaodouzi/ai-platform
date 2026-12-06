@@ -20,6 +20,7 @@
         <el-radio-group v-model="form.mode">
           <el-radio value="model">模型</el-radio>
           <el-radio value="agent">智能体</el-radio>
+          <el-radio value="orchestration">多 Agent 编排</el-radio>
         </el-radio-group>
       </el-form-item>
       <el-form-item v-if="form.mode === 'model'" label="模型">
@@ -27,9 +28,14 @@
           <el-option v-for="m in models" :key="m" :label="m" :value="m" />
         </el-select>
       </el-form-item>
-      <el-form-item v-else label="智能体">
+      <el-form-item v-else-if="form.mode === 'agent'" label="智能体">
         <el-select v-model="form.agent_id" placeholder="请选择智能体">
           <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-else label="编排">
+        <el-select v-model="form.orchestration_id" placeholder="请选择编排">
+          <el-option v-for="o in orchestrations" :key="o.id" :label="o.name" :value="o.id" />
         </el-select>
       </el-form-item>
     </el-form>
@@ -45,22 +51,26 @@ import { reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { listAgents, listModels, type AgentItem } from '@/api/models'
+import { listOrchestrations, type OrchestrationItem } from '@/api/conversations'
 import { useConversationStore } from '@/stores/conversation'
 
 const store = useConversationStore()
 
 const models = ref<string[]>([])
 const agents = ref<AgentItem[]>([])
+const orchestrations = ref<OrchestrationItem[]>([])
 const form = reactive<{
   workspace_id: number | ''
-  mode: 'model' | 'agent'
+  mode: 'model' | 'agent' | 'orchestration'
   model: string
   agent_id: number | ''
+  orchestration_id: number | ''
 }>({
   workspace_id: '',
   mode: 'model',
   model: '',
   agent_id: '',
+  orchestration_id: '',
 })
 
 async function onOpen() {
@@ -68,15 +78,20 @@ async function onOpen() {
   form.mode = 'model'
   form.model = ''
   form.agent_id = ''
+  form.orchestration_id = ''
   try {
     models.value = await listModels()
     form.model = models.value[0] ?? ''
     agents.value = await listAgents()
     form.agent_id = agents.value[0]?.id ?? ''
+    orchestrations.value = await listOrchestrations()
+    form.orchestration_id = orchestrations.value[0]?.id ?? ''
   } catch {
     models.value = []
     agents.value = []
+    orchestrations.value = []
     form.agent_id = ''
+    form.orchestration_id = ''
   }
 }
 
@@ -91,7 +106,7 @@ async function onConfirm() {
       return
     }
     await store.newConversation(form.workspace_id as number, form.model)
-  } else {
+  } else if (form.mode === 'agent') {
     if (form.agent_id === '') {
       ElMessage.warning('请选择智能体')
       return
@@ -103,6 +118,21 @@ async function onConfirm() {
       'agent',
       form.agent_id as number,
       agent?.name ?? '',
+    )
+  } else {
+    if (form.orchestration_id === '') {
+      ElMessage.warning('请选择编排')
+      return
+    }
+    const orch = orchestrations.value.find((o) => o.id === form.orchestration_id)
+    await store.newConversation(
+      form.workspace_id as number,
+      undefined,
+      'orchestration',
+      undefined,
+      undefined,
+      form.orchestration_id as number,
+      orch?.name ?? '',
     )
   }
   store.closeCreateDialog()

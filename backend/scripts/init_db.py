@@ -59,6 +59,14 @@ def _migrate(sync_conn) -> None:
         sync_conn.exec_driver_sql(
             "ALTER TABLE conversations ADD COLUMN agent_name VARCHAR(128) NULL"
         )
+    if "orchestration_id" not in cols:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE conversations ADD COLUMN orchestration_id INT NULL"
+        )
+    if "orchestration_name" not in cols:
+        sync_conn.exec_driver_sql(
+            "ALTER TABLE conversations ADD COLUMN orchestration_name VARCHAR(128) NULL"
+        )
     # agent_id 指向管理后台 agent（跨服务），不应有本地外键；移除历史遗留外键
     try:
         sync_conn.exec_driver_sql(

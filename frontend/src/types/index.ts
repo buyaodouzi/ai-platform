@@ -118,6 +118,8 @@ export interface Conversation {
   mode: string
   agent_id?: number | null
   agent_name?: string | null
+  orchestration_id?: number | null
+  orchestration_name?: string | null
   created_at: string
   updated_at: string
   messages?: Message[]

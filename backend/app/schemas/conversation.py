@@ -35,6 +35,8 @@ class ConversationCreate(BaseModel):
     mode: str = "model"
     agent_id: int | None = None
     agent_name: str | None = None
+    orchestration_id: int | None = None
+    orchestration_name: str | None = None
 
 
 class ConversationUpdate(BaseModel):
@@ -45,6 +47,8 @@ class ConversationUpdate(BaseModel):
     mode: str | None = None
     agent_id: int | None = None
     agent_name: str | None = None
+    orchestration_id: int | None = None
+    orchestration_name: str | None = None
 
 
 class ConversationOut(BaseModel):
@@ -60,6 +64,8 @@ class ConversationOut(BaseModel):
     mode: str = "model"
     agent_id: int | None = None
     agent_name: str | None = None
+    orchestration_id: int | None = None
+    orchestration_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -2,12 +2,14 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 import {
+  approveOrchestration,
   copyConversation as copyConversationApi,
   createConversation,
   deleteConversation as deleteConversationApi,
   getConversation,
   listConversations,
   streamChat,
+  streamOrchestrate,
   updateConversation,
 } from '@/api/conversations'
 import { listWorkspaces } from '@/api/workspaces'
@@ -34,6 +36,7 @@ export const useConversationStore = defineStore('conversation', () => {
   const messages = ref<Message[]>([])
   const loading = ref(false)
   const createDialogVisible = ref(false)
+  const pendingApproval = ref(false)
 
   let loaded = false
   let loadPromise: Promise<void> | null = null
@@ -102,6 +105,8 @@ export const useConversationStore = defineStore('conversation', () => {
     mode?: string,
     agentId?: number,
     agentName?: string,
+    orchestrationId?: number,
+    orchestrationName?: string,
   ) {
     const conv = await createConversation({
       workspace_id: workspaceId,
@@ -109,6 +114,8 @@ export const useConversationStore = defineStore('conversation', () => {
       mode,
       agent_id: agentId,
       agent_name: agentName,
+      orchestration_id: orchestrationId,
+      orchestration_name: orchestrationName,
     })
     current.value = conv
     messages.value = []
@@ -140,6 +147,37 @@ export const useConversationStore = defineStore('conversation', () => {
       reasoning_content: '',
       created_at: '',
     })
+
+    // 编排模式：主管拆解 → 成员执行 → 汇总（可能触发人机审批）
+    if (current.value.mode === 'orchestration') {
+      await streamOrchestrate(convId, content, (event) => {
+        if (event.type === 'plan') {
+          const steps = event.steps ?? []
+          let text = `📋 主管拆解为 ${steps.length} 步\n`
+          steps.forEach((s, i) => {
+            text += `${i + 1}. ${s.instruction}\n`
+          })
+          messages.value[assistantIdx].content = text
+        } else if (event.type === 'step_start') {
+          messages.value[assistantIdx].content += `\n🔧 步骤${event.step}：${event.agent} 执行中…\n`
+        } else if (event.type === 'step_done') {
+          messages.value[assistantIdx].content += `✅ 步骤${event.step} 完成\n`
+        } else if (event.type === 'approval_request') {
+          pendingApproval.value = true
+          messages.value[assistantIdx].content = event.content ?? ''
+          messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
+        } else if (event.type === 'done') {
+          if (event.message) {
+            messages.value[assistantIdx] = event.message
+          }
+          messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
+        } else if (event.type === 'error') {
+          messages.value[assistantIdx].content = event.content ?? '编排执行失败'
+          messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
+        }
+      })
+      return
+    }
 
     await streamChat(convId, content, (event) => {
       if (event.type === 'reasoning') {
@@ -179,6 +217,20 @@ export const useConversationStore = defineStore('conversation', () => {
     })
   }
 
+  async function approve(reject = false) {
+    if (!current.value) return
+    const convId = current.value.id
+    const res = await approveOrchestration(convId, !reject)
+    pendingApproval.value = false
+    const idx = messages.value.length - 1
+    if (messages.value[idx]?.role !== 'assistant') return
+    if (!reject && res.message) {
+      messages.value[idx] = res.message
+    } else if (reject) {
+      messages.value[idx].content = '已驳回，未生成最终回答'
+    }
+  }
+
   async function copyConversation(id: number, workspaceId?: number) {
     await copyConversationApi(id, workspaceId)
     await fetchConversations()
@@ -208,6 +260,7 @@ export const useConversationStore = defineStore('conversation', () => {
     messages,
     loading,
     createDialogVisible,
+    pendingApproval,
     fetchConversations,
     fetchWorkspaces,
     loadAll,
@@ -217,6 +270,7 @@ export const useConversationStore = defineStore('conversation', () => {
     openConversation,
     newConversation,
     send,
+    approve,
     copyConversation,
     moveConversation,
     deleteConversation,

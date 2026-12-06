@@ -61,6 +61,13 @@
       </div>
     </div>
 
+    <!-- 人机审批 -->
+    <div v-if="store.pendingApproval" class="approval-bar">
+      <span class="approval-tip">请确认上面的草稿是否通过：</span>
+      <el-button size="small" type="success" @click="onApprove">批准</el-button>
+      <el-button size="small" type="danger" @click="onReject">驳回</el-button>
+    </div>
+
     <!-- 下：输入框（含工具栏） -->
     <div class="input-box">
       <el-input
@@ -87,6 +94,9 @@
           <template v-if="isAgentMode">
             <!-- 智能体模式：静态显示，不可更改 -->
             <span class="agent-display">🤖 {{ store.current?.agent_name || '智能体' }}</span>
+          </template>
+          <template v-else-if="isOrchestrationMode">
+            <span class="agent-display">🧩 {{ store.current?.orchestration_name || '多 Agent 编排' }}</span>
           </template>
           <template v-else>
             <!-- 模型选择 -->
@@ -162,6 +172,7 @@ const currentWorkspaceName = computed(
   () => store.current?.workspace_name || '未分组',
 )
 const isAgentMode = computed(() => store.current?.mode === 'agent')
+const isOrchestrationMode = computed(() => store.current?.mode === 'orchestration')
 
 const modelOptions = ref<string[]>([])
 const modelId = ref<string>('')
@@ -232,6 +243,14 @@ async function onSend() {
   } finally {
     sending.value = false
   }
+}
+
+async function onApprove() {
+  await store.approve(false)
+}
+
+async function onReject() {
+  await store.approve(true)
 }
 
 onMounted(async () => {
@@ -470,5 +489,20 @@ onMounted(async () => {
   width: 36px;
   height: 36px;
   flex-shrink: 0;
+}
+.approval-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+  border-radius: 8px;
+}
+.approval-tip {
+  font-size: 13px;
+  color: var(--el-color-warning);
+  margin-right: 4px;
 }
 </style>

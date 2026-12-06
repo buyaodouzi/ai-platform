@@ -20,9 +20,11 @@ class Conversation(Base):
     )
     model: Mapped[str] = mapped_column(String(128), default=DEFAULT_MODEL)
     reasoning_level: Mapped[str] = mapped_column(String(32), default="medium")
-    mode: Mapped[str] = mapped_column(String(16), default="model", comment="模式：model模型 / agent智能体")
+    mode: Mapped[str] = mapped_column(String(16), default="model", comment="模式：model模型 / agent智能体 / orchestration编排")
     agent_id: Mapped[int | None] = mapped_column(nullable=True, comment="智能体 id（mode=agent 时）")
     agent_name: Mapped[str | None] = mapped_column(String(128), nullable=True, comment="智能体名称（静态显示）")
+    orchestration_id: Mapped[int | None] = mapped_column(nullable=True, comment="编排 id（mode=orchestration 时）")
+    orchestration_name: Mapped[str | None] = mapped_column(String(128), nullable=True, comment="编排名称（静态显示）")
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now()
     )

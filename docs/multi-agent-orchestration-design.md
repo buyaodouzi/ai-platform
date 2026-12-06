@@ -1,0 +1,272 @@
+# 多 Agent 协作编排设计文档
+
+> 面向现有栈：**agent-knowledge-base（控制面）** + **AI-Platform（运行面）**。
+> 目标：在已有单 Agent 能力之上，落地「主管编排多 Agent」，复用已有的 tool / skill / mcp / kb / 额度 / 评估，并保证可观测、可归因、成本可控。
+
+---
+
+## 0. 现状盘点（已有积木）
+
+### 控制面（agent-knowledge-base 管理后台）
+
+| 资产 | 表/接口 | 在多 Agent 中的作用 |
+| --- | --- | --- |
+| Agent 定义 | `agent`（name/model/system_prompt/temperature/tool_ids/skill_ids/mcp_ids/kb_ids/enabled） | 每个 worker 的执行配置 |
+| 工具 | `agent_tool` + `POST /tools/{code}/call` | worker 可调用的能力 |
+| 技能 | `skill`（catalog） | 可复用的专项技能 |
+| MCP | `mcp`（catalog + runtime） | 外部工具/上下文 |
+| 知识库 | `knowledge_base` / `document` / `chunk` / Qdrant + `GET /retrieve` | worker 共享的检索能力 |
+| 模型 | `llm_provider` / `user_model` | worker 的模型选择 |
+| 额度 | `user_quota`（积分制） | 成本控制与扣费 |
+| 评估 | `eval_question` / `eval_report` / `eval_case` | 多 Agent 质量基线 |
+
+### 运行面（AI-Platform）
+
+- FastAPI + LangGraph + ChatOpenAI。
+- 本地 `Agent` 模型（name/description/model/system_prompt/temperature/is_active）。
+- 会话已有 `mode`（model / agent）。
+
+> ⚠️ 待确认：AI-Platform 当前的 LangGraph 会话图与 conversation 接口细节，落地时以实际代码为准。
+
+---
+
+## 1. 目标与范围
+
+**目标**：让一次对话可由「1 个主管 Agent + N 个成员 Agent」协作完成，主管负责拆解与路由，成员负责执行，复用已有能力与治理。
+
+**本期范围（MVP）**：
+- 只做 **Supervisor（主管编排）** 一种模式。
+- 成员 = 已有 `agent`，各自绑定 tool/skill/mcp/kb。
+- 同步或 SSE 流式返回均可（见 §8 决策点）。
+
+**不做（二期）**：
+- Handoff / Swarm 动态路由、对等网络、辩论。
+
+---
+
+## 2. 编排模式选型
+
+| 候选 | 结论 |
+| --- | --- |
+| Supervisor（主管） | ✅ **本期采用**：可控、可归因、易观测 |
+| Handoff（交接） | 二期：客服路由类场景 |
+| Swarm（扁平动态） | 二期：需要高灵活度时 |
+| Group chat / 辩论 | 暂不做 |
+
+选型理由：多 Agent 的首要风险是「不可归因 + 成本失控」，中央主管 + 完整 trace 能最小化这两个风险（与 [AWS「评估先行」](https://aws.amazon.com/cn/blogs/china/part-1-enterprise-intelligent-why-evaluation/) 一致）。
+
+---
+
+## 3. 数据模型（控制面新增，3 张表）
+
+> 落地在 `agent-knowledge-base` 后端，走现有 `init_db.py` 的 `auto_migrate` 自动建表。
+
+### 3.1 `agent_orchestration`（编排定义）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT PK | |
+| name | String(128) | 编排名称 |
+| description | String(512) | 描述 |
+| supervisor_agent_id | BIGINT FK→agent.id | 主管 Agent |
+| mode | String(16) | `supervisor`（预留 `handoff`） |
+| budget_points | Integer | 单次运行预算上限（积分，0=不限） |
+| human_review | TINYINT | 是否开启人机审批节点 |
+| enabled | TINYINT | 是否启用 |
+| created_at / updated_at | DateTime | |
+
+### 3.2 `orchestration_member`（成员关系）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT PK | |
+| orchestration_id | BIGINT FK | 所属编排 |
+| agent_id | BIGINT FK→agent.id | 成员 Agent |
+| role | String(16) | `worker` / `reviewer` |
+| order_seq | Integer | 路由优先级（数字小者优先） |
+| enabled | TINYINT | |
+
+### 3.3 `orchestration_run`（运行记录，可观测核心）
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| id | BIGINT PK | |
+| orchestration_id | BIGINT FK | 所属编排 |
+| conversation_id | BIGINT | 关联会话（AI-Platform 侧） |
+| trace_id | String(64) | 全链路追踪 ID |
+| input | Text | 用户输入 |
+| output | Text | 最终答案 |
+| plan | JSON | 主管的拆解结果 |
+| status | String(16) | `running` / `success` / `failed` / `interrupted` |
+| latency_ms | Integer | 总耗时 |
+| total_points | Integer | 本次消耗积分 |
+| error_msg | String(512) | 失败原因 |
+| created_at | DateTime | |
+
+> 建议再加一张 `orchestration_step`（每步 trace：step_no / agent_id / role / input / output / tokens / latency / points），否则「归因」落不了地。MVP 可先用 `plan` JSON 存主管拆解 + 每个 worker 的输出，避免过多表。
+
+---
+
+## 4. 运行面设计（AI-Platform LangGraph）
+
+### 4.1 State 定义
+
+```python
+from typing import Annotated, TypedDict
+from langgraph.graph.message import add_messages
+
+class OrchestrationState(TypedDict):
+    messages: Annotated[list, add_messages]   # 全局消息流
+    user_request: str                          # 原始需求
+    plan: list[dict]                           # 主管拆解: [{step, agent_id, instruction}]
+    step_index: int                            # 当前步骤
+    worker_outputs: dict[int, str]             # {step -> 输出}
+    final_answer: str                          # 汇总结果
+    next: str                                  # 路由: supervisor/worker/aggregator/human/end
+    human_approval: bool | None                # 人机审批结果
+```
+
+### 4.2 图结构（Supervisor）
+
+```
+START
+  → supervisor   （读 user_request → 拆解成 plan，写入 plan/step_index）
+  → route        （有剩余步骤 → worker；无 → aggregator）
+  → worker       （按 plan[step_index] 加载 agent，执行，写 worker_outputs，step_index+1）
+  → route        （循环）
+  → aggregator   （主管汇总 worker_outputs → final_answer）
+  → human_review?（若 human_review=1：interrupt 等待人工确认）
+  → END
+```
+
+### 4.3 关键代码草图（LangGraph）
+
+```python
+from langgraph.graph import StateGraph, START, END
+from langgraph.checkpoint.memory import MemorySaver
+
+def supervisor_node(state):
+    # 主管：读 user_request + worker 能力清单（agent 名/描述），输出 plan
+    plan = llm_plan(agent=supervisor, user=state["user_request"], members=member_catalog)
+    return {"plan": plan, "step_index": 0, "next": "route"}
+
+def route(state):
+    return "worker" if state["step_index"] < len(state["plan"]) else "aggregator"
+
+def worker_node(state):
+    step = state["plan"][state["step_index"]]
+    agent = load_agent(step["agent_id"])          # 从控制面取 system_prompt/model/温度
+    tools = bind_tools(agent.tool_ids)            # 绑定 tool/skill/mcp/kb
+    out = run_agent(agent, step["instruction"], tools, state["messages"])
+    outputs = dict(state["worker_outputs"]); outputs[state["step_index"]] = out
+    return {"worker_outputs": outputs, "step_index": state["step_index"] + 1, "messages": [out]}
+
+def aggregator_node(state):
+    final = llm_summarize(supervisor, state["worker_outputs"], state["user_request"])
+    return {"final_answer": final, "next": "human" if human_review else "end"}
+
+g = StateGraph(OrchestrationState)
+g.add_node("supervisor", supervisor_node)
+g.add_node("worker", worker_node)
+g.add_node("aggregator", aggregator_node)
+g.add_conditional_edges("supervisor", lambda s: s["next"])  # → route
+g.add_conditional_edges("worker", lambda s: "route")
+g.add_conditional_edges("aggregator", lambda s: s["next"])  # → human / end
+g.add_edge("route", "worker")  # 用条件函数 route 分流（此处简化）
+g.set_entry_point("supervisor")
+app = g.compile(checkpointer=MemorySaver())
+```
+
+> 人机审批：`human_review` 用 `interrupt()` 挂起，等前端确认后 `Command(resume=...)` 继续（LangGraph 原生支持 checkpoint + interrupt）。
+
+### 4.4 能力复用（不重复造轮子）
+
+| 能力 | 复用方式 |
+| --- | --- |
+| 工具调用 | worker 绑定 `tool_ids` → 走控制面 `POST /tools/{code}/call` |
+| 知识检索 | worker 绑定 `kb_ids` → 走 `GET /retrieve` |
+| 技能/MCP | 走控制面 skill/mcp runtime |
+| 模型 | worker 用 `agent.model`，模型路由走 `llm_provider` |
+| 额度 | 每个 worker 调用后按 `user_quota` 扣积分；超预算 → 提前终止 |
+
+---
+
+## 5. API 设计
+
+### 5.1 控制面（agent-knowledge-base）
+
+```
+GET    /orchestrations              # 编排列表
+POST   /orchestrations              # 创建编排
+PATCH  /orchestrations/{id}         # 更新编排/成员
+DELETE /orchestrations/{id}
+GET    /orchestrations/{id}         # 详情（含成员）
+GET    /orchestrations/{id}/runs    # 运行记录
+GET    /orchestrations/runs/{id}    # 单次运行 trace（含 plan + 每步输出）
+```
+
+### 5.2 运行面（AI-Platform）
+
+```
+POST /conversations                 # 现有，扩展 body: { mode: "orchestration", orchestration_id, message }
+     → 返回 conversation_id + SSE 流（每个 worker 完成推一条事件）
+GET  /conversations/{id}/events     # 拉取运行事件（可选）
+```
+
+SSE 事件建议：`plan`（主管拆解）、`step_start`、`step_done`、`final`、`error`、`approval_request`。
+
+---
+
+## 6. 前端改动
+
+| 端 | 改动 |
+| --- | --- |
+| 管理后台 | 新增「编排管理」页：编排列表 + 成员配置（选主管、加 worker、设顺序/预算/人审） |
+| AI-Platform 对话页 | `mode` 下拉增加「多 Agent 编排」；选择后出现编排下拉；流式展示「主管规划 → 各 worker 执行 → 汇总」步骤 |
+
+---
+
+## 7. 可观测与评估
+
+1. **每次运行**：落 `orchestration_run` + 每步 `orchestration_step`，含 agent_id / tokens / 耗时 / 积分。
+2. **评估复用**：在控制面「评估与优化」新增多 Agent 用例：
+   - 主管路由准确率（是否把子任务分给正确成员）
+   - 成员正确率、最终答案忠实度
+   - 平均耗时 / 平均积分（成本）
+3. **trace_id 贯穿**：AI-Platform 与控制面共享 `trace_id`，出错可两端联查。
+
+---
+
+## 8. 关键决策点（需你拍板）
+
+1. **编排定义放哪**：放控制面 `agent_orchestration`（推荐，与 agent/tool 同库同治理）。
+2. **主管是谁**：复用 `agent` 表（supervisor_agent_id 指向一个普通 agent），还是编排里内嵌独立 prompt？——**推荐复用 agent 表**。
+3. **同步 vs 流式**：MVP 用 SSE 流式（体验好），或先同步（简单）。
+4. **人机审批**：MVP 是否要 `interrupt` 审批节点？——建议**先不要**，二期再加。
+5. **预算策略**：按「积分上限」还是「步数上限」？——**推荐积分上限**（复用现有 user_quota）。
+
+---
+
+## 9. 分阶段落地计划
+
+| 阶段 | 内容 | 验收 |
+| --- | --- | --- |
+| **Phase 1（MVP）** | 控制面 3 张表 + 编排 CRUD；运行面 Supervisor 图（主管 + 2 worker：检索 Agent + 工具 Agent）；落 run 记录 | 一个「查资料→整理→调用工具」的多 Agent 会话跑通 |
+| **Phase 2** | 完整 trace（每步）+ 预算/扣费 + 人机审批 interrupt | 能下钻每一步、超预算提前终止 |
+| **Phase 3** | Handoff/Swarm 动态路由 + 多 Agent 评估基线自动化 | 客服路由 / 动态协作跑通，评估可回归 |
+
+---
+
+## 10. 风险与取舍
+
+| 风险 | 缓解 |
+| --- | --- |
+| 成本放大（多轮多模型） | 预算上限 + 每步扣费 + 步数上限 |
+| 延迟增加 | 无依赖 worker 可并行（二期）；先串行保正确 |
+| 不可归因 | 每步 trace + 评估基线 |
+| 上下文膨胀 | 主管只下发「子任务指令」，不回灌全部中间结果；worker 只拿必要上下文 |
+| 幻觉在中间步骤放大 | 关键步骤 + 人机审批；评估覆盖中间产物 |
+
+---
+
+*参考：[LLM 多 Agent 编排综述 (Future Internet 2026)](https://scholar.google.com/scholar_lookup?title=LLM-Based+Multi-Agent+Orchestration:+A+Survey+of+Frameworks,+Communication+Protocols,+and+Emerging+Patterns&author=Zhu,+Y.&publication_year=2026&journal=Future+Internet&volume=18&pages=326&doi=10.3390/fi18060326)、[Atlan 多 Agent 协作模式](https://atlan.com/know/multi-agent-coordination-patterns/)、[Arize 框架对比](https://arize.com/ai-agents/agent-frameworks/)、[OpenAI 编排与交接](https://developers.openai.com/api/docs/guides/agents/orchestration)、[AWS 评估先行](https://aws.amazon.com/cn/blogs/china/part-1-enterprise-intelligent-why-evaluation/)。*
