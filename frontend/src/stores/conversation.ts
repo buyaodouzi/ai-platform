@@ -161,7 +161,9 @@ export const useConversationStore = defineStore('conversation', () => {
         } else if (event.type === 'step_start') {
           messages.value[assistantIdx].content += `\n🔧 步骤${event.step}：${event.agent} 执行中…\n`
         } else if (event.type === 'step_done') {
-          messages.value[assistantIdx].content += `✅ 步骤${event.step} 完成\n`
+          messages.value[assistantIdx].content += event.failed
+            ? `⚠️ 步骤${event.step} 失败（已降级，主管补位）\n`
+            : `✅ 步骤${event.step} 完成\n`
         } else if (event.type === 'approval_request') {
           pendingApproval.value = true
           messages.value[assistantIdx].content = event.content ?? ''

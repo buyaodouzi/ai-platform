@@ -118,7 +118,11 @@ async def _plan(username: str, model: str, members: list[dict], user_request: st
     return _parse_plan(raw), {"prompt_tokens": pt, "completion_tokens": ct}
 
 
-async def _run_member(username: str, member: dict, instruction: str) -> tuple[str, dict, str]:
+MEMBER_MAX_RETRIES = 2
+
+
+async def _run_member(username: str, member: dict, instruction: str) -> tuple[str, dict, str, bool]:
+    """带重试的成员执行，返回 (output, usage, model, failed)。"""
     agent = member.get("agent") or {}
     model = agent.get("model") or "deepseek-v4-flash"
     cfg = await quota.resolve_model(username, model) or {}
@@ -128,11 +132,14 @@ async def _run_member(username: str, member: dict, instruction: str) -> tuple[st
         SystemMessage(content=agent.get("system_prompt") or ""),
         HumanMessage(content=instruction),
     ]
-    try:
-        text, usage = await harness_agent.run_with_usage(msgs, cfg, skill_ids, mcp_ids)
-        return text, usage, model
-    except Exception as exc:  # noqa: BLE001
-        return f"成员执行失败：{exc}", {"prompt_tokens": 0, "completion_tokens": 0}, model
+    last_error: Exception | None = None
+    for _ in range(MEMBER_MAX_RETRIES + 1):
+        try:
+            text, usage = await harness_agent.run_with_usage(msgs, cfg, skill_ids, mcp_ids)
+            return text, usage, model, False
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+    return f"成员执行失败：{last_error}", {"prompt_tokens": 0, "completion_tokens": 0}, model, True
 
 
 async def _aggregate(username: str, model: str, user_request: str, results: list[dict]) -> tuple[str, dict]:
@@ -180,12 +187,29 @@ async def run_supervisor(username: str, orch: dict, user_request: str):
             continue
         name = member["agent"].get("name") or f"Agent#{member['agent_id']}"
         yield "step_start", {"step": i + 1, "agent_id": member["agent_id"], "agent": name, "instruction": instruction}
-        output, usage, model = await _run_member(username, member, instruction)
+
+        output, usage, model, failed = await _run_member(username, member, instruction)
         total_points += await _consume(username, model, usage)
-        results.append({"agent": name, "instruction": instruction, "output": output})
+
+        if failed:
+            # 降级：成员失败，主管补位回答该子任务
+            try:
+                backfill, bu_pt, bu_ct = await llm.chat_with_usage(
+                    username, sup_model,
+                    [{"role": "user", "content": instruction}],
+                )
+                total_points += await _consume(
+                    username, sup_model,
+                    {"prompt_tokens": bu_pt, "completion_tokens": bu_ct},
+                )
+                output = f"[降级] 成员「{name}」执行失败，由主管补位：\n{backfill}"
+            except Exception as bexc:  # noqa: BLE001
+                output = f"[降级] 成员「{name}」执行失败，主管补位也失败：{bexc}"
+
+        results.append({"agent": name, "instruction": instruction, "output": output, "failed": failed})
         yield "step_done", {
-            "step": i + 1, "agent_id": member["agent_id"], "agent": name, "output": output,
-            "points": total_points,
+            "step": i + 1, "agent_id": member["agent_id"], "agent": name,
+            "output": output, "failed": failed, "points": total_points,
         }
         if _over_budget():
             yield "budget_exceeded", {"total_points": total_points, "budget": budget}

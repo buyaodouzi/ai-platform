@@ -23,6 +23,7 @@ export interface StreamEvent {
   step?: number
   agent?: string
   instruction?: string
+  failed?: boolean
 }
 
 export function listConversations(search?: string) {
