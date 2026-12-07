@@ -6,6 +6,85 @@
         这类双类名规则的 padding，避免被反压。
    ============================================================ */
 
+/* ============================================================
+   白色系设计令牌（Design Tokens，冷靛蓝主色）
+   覆盖 Element Plus 语义色变量，统一「冷靛蓝主色 + 冷石板中性」色调，外壳白色。
+   分层：字面色阶 → EP 语义变量（--el-*）→ 组件令牌（--kb-*）。
+   ============================================================ */
+:root {
+  /* ---- 主色：冷靛蓝 (indigo) ---- */
+  --el-color-primary: #6366f1;
+  --el-color-primary-light-3: #818cf8;
+  --el-color-primary-light-5: #a5b4fc;
+  --el-color-primary-light-7: #c7d2fe;
+  --el-color-primary-light-8: #e0e7ff;
+  --el-color-primary-light-9: #eef2ff;
+  --el-color-primary-dark-2: #4f46e5;
+
+  /* ---- 语义色：成功=翡翠绿 / 警告=琥珀 / 危险=玫红 / 信息=冷青 ---- */
+  --el-color-success: #10b981;
+  --el-color-success-light-3: #34d399;
+  --el-color-success-light-5: #6ee7b7;
+  --el-color-success-light-7: #a7f3d0;
+  --el-color-success-light-8: #d1fae5;
+  --el-color-success-light-9: #ecfdf5;
+  --el-color-success-dark-2: #059669;
+
+  --el-color-warning: #f59e0b;
+  --el-color-warning-light-3: #fbbf24;
+  --el-color-warning-light-5: #fcd34d;
+  --el-color-warning-light-7: #fde68a;
+  --el-color-warning-light-8: #fef3c7;
+  --el-color-warning-light-9: #fffbeb;
+  --el-color-warning-dark-2: #d97706;
+
+  --el-color-danger: #f43f5e;
+  --el-color-error: #f43f5e;
+  --el-color-danger-light-3: #fb7185;
+  --el-color-danger-light-5: #fda4af;
+  --el-color-danger-light-7: #fecdd3;
+  --el-color-danger-light-8: #ffe4e6;
+  --el-color-danger-light-9: #fff1f2;
+  --el-color-danger-dark-2: #e11d48;
+
+  --el-color-info: #06b6d4;
+  --el-color-info-light-3: #22d3ee;
+  --el-color-info-light-5: #67e8f9;
+  --el-color-info-light-7: #a5f3fc;
+  --el-color-info-light-8: #cffafe;
+  --el-color-info-light-9: #ecfeff;
+  --el-color-info-dark-2: #0891b2;
+
+  /* ---- 中性色：冷石板 (slate) ---- */
+  --el-text-color-primary: #1e293b;
+  --el-text-color-regular: #334155;
+  --el-text-color-secondary: #64748b;
+  --el-text-color-placeholder: #94a3b8;
+  --el-border-color: #cbd5e1;
+  --el-border-color-light: #e2e8f0;
+  --el-border-color-lighter: #eef2f7;
+  --el-fill-color: #f1f5f9;
+  --el-fill-color-light: #f8fafc;
+  --el-fill-color-lighter: #fcfcfd;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f1f5f9;
+  --el-bg-color-overlay: #ffffff;
+
+  /* ---- 侧栏 / 内容组件令牌（白色系） ---- */
+  --kb-sidebar-bg: #ffffff;
+  --kb-sidebar-bg-hover: #f1f5f9;
+  --kb-sidebar-bg-active: #eef2ff;
+  --kb-sidebar-text: #475569;
+  --kb-sidebar-text-active: #4f46e5;
+  --kb-sidebar-text-strong: #1e293b;
+  --kb-sidebar-sub-bg: #f8fafc;
+  --kb-sidebar-divider: #eef2f7;
+  --kb-content-bg: #f8fafc;
+
+  /* ---- 冷色滚动条（继承属性，作用于所有滚动容器） ---- */
+  scrollbar-color: var(--el-border-color) transparent;
+}
+
 /* ---------------- 弹窗 ---------------- */
 .el-dialog {
   --el-dialog-padding-primary: 20px;
@@ -25,7 +104,7 @@
   /* 右侧留出关闭按钮的位置，避免标题压到 × */
   padding: 0 52px 0 20px;
   box-sizing: border-box;
-  border-bottom: 1px solid #dcdfe6;
+  border-bottom: 1px solid var(--el-border-color);
 }
 
 .el-dialog .el-dialog__title {

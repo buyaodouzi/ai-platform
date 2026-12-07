@@ -172,13 +172,14 @@ onBeforeUnmount(stopResize)
   overflow: hidden;
 }
 
-/* ---- 左侧功能栏 ---- */
+/* ---- 左侧功能栏（冷深色，与后台统一） ---- */
 .sidebar {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  background: var(--el-bg-color);
-  border-right: 1px solid var(--el-border-color);
+  background: var(--kb-sidebar-bg);
+  border-right: 1px solid var(--kb-sidebar-divider);
+  color: var(--kb-sidebar-text);
   transition: width 0.2s ease;
   overflow: hidden;
 }
@@ -188,7 +189,7 @@ onBeforeUnmount(stopResize)
   justify-content: space-between;
   height: 56px;
   padding: 0 14px;
-  border-bottom: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--kb-sidebar-divider);
   box-sizing: border-box;
   flex-shrink: 0;
 }
@@ -201,6 +202,7 @@ onBeforeUnmount(stopResize)
 .logo-text {
   font-size: 16px;
   font-weight: 700;
+  color: var(--kb-sidebar-text-strong);
   white-space: nowrap;
 }
 .sidebar.is-collapsed .logo-text {
@@ -209,11 +211,11 @@ onBeforeUnmount(stopResize)
 .collapse-btn {
   cursor: pointer;
   font-size: 18px;
-  color: var(--el-text-color-secondary);
+  color: var(--kb-sidebar-text);
   flex-shrink: 0;
 }
 .collapse-btn:hover {
-  color: var(--el-color-primary);
+  color: var(--kb-sidebar-text-active);
 }
 
 .sidebar-middle {
@@ -221,6 +223,7 @@ onBeforeUnmount(stopResize)
   overflow-y: auto;
   overflow-x: hidden;
   padding: 8px;
+  overscroll-behavior: contain;
 }
 .nav-item {
   display: flex;
@@ -230,19 +233,19 @@ onBeforeUnmount(stopResize)
   padding: 0 12px;
   border-radius: 6px;
   cursor: pointer;
-  color: var(--el-text-color-regular);
+  color: var(--kb-sidebar-text);
   white-space: nowrap;
   margin-bottom: 2px;
 }
 .nav-item:hover {
-  background: var(--el-fill-color-light);
+  background: var(--kb-sidebar-bg-hover);
 }
 .nav-item.active {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  background: var(--kb-sidebar-bg-active);
+  color: var(--kb-sidebar-text-active);
 }
 .nav-item.new-session {
-  color: var(--el-color-primary);
+  color: var(--kb-sidebar-text-active);
   font-weight: 500;
   margin-bottom: 10px;
 }
@@ -264,7 +267,7 @@ onBeforeUnmount(stopResize)
   gap: 8px;
   height: 56px;
   padding: 0 14px;
-  border-top: 1px solid var(--el-border-color-light);
+  border-top: 1px solid var(--kb-sidebar-divider);
   box-sizing: border-box;
   flex-shrink: 0;
 }
@@ -283,7 +286,7 @@ onBeforeUnmount(stopResize)
 }
 .logout-btn {
   cursor: pointer;
-  color: var(--el-text-color-secondary);
+  color: var(--kb-sidebar-text);
   flex-shrink: 0;
 }
 .logout-btn:hover {
@@ -297,7 +300,8 @@ onBeforeUnmount(stopResize)
   overflow: auto;
   padding: 16px;
   box-sizing: border-box;
-  background: var(--el-fill-color-light);
+  background: var(--kb-content-bg);
+  overscroll-behavior: contain;
 }
 
 /* ---- 右侧会话窗口 ---- */
@@ -317,5 +321,6 @@ onBeforeUnmount(stopResize)
   overflow: hidden;
   background: var(--el-bg-color);
   border-left: 1px solid var(--el-border-color);
+  overscroll-behavior: contain;
 }
 </style>

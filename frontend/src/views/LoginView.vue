@@ -1,66 +1,97 @@
 <template>
   <div class="login-page">
-    <el-card class="login-card">
-      <h2 class="title">AI Platform</h2>
-      <el-tabs v-model="mode">
-        <el-tab-pane label="登录" name="login">
-          <el-form :model="loginForm" label-width="64px" @submit.prevent="onLogin">
-            <el-form-item label="用户名">
-              <el-input v-model="loginForm.username" placeholder="请输入用户名" />
-            </el-form-item>
-            <el-form-item label="密码">
-              <el-input
-                v-model="loginForm.password"
-                type="password"
-                placeholder="请输入密码"
-                show-password
-                @keyup.enter="onLogin"
-              />
-            </el-form-item>
-            <el-button
-              type="primary"
-              class="submit"
-              :loading="loading"
-              @click="onLogin"
-            >
-              登录
-            </el-button>
-          </el-form>
-        </el-tab-pane>
+    <div class="login-card">
+      <!-- 顶部品牌区 -->
+      <div class="login-brand">
+        <div class="brand-logo">
+          <el-icon><ChatDotRound /></el-icon>
+        </div>
+        <h1 class="brand-title">AI Platform</h1>
+        <p class="brand-desc">智能助手平台 · 对话、知识库与多 Agent 协作</p>
+      </div>
 
-        <el-tab-pane label="注册" name="register">
-          <el-form :model="registerForm" label-width="64px" @submit.prevent="onRegister">
-            <el-form-item label="用户名">
-              <el-input v-model="registerForm.username" placeholder="请输入用户名" />
-            </el-form-item>
-            <el-form-item label="邮箱">
-              <el-input v-model="registerForm.email" placeholder="请输入邮箱" />
-            </el-form-item>
-            <el-form-item label="密码">
-              <el-input
-                v-model="registerForm.password"
-                type="password"
-                placeholder="请输入密码"
-                show-password
-              />
-            </el-form-item>
-            <el-button
-              type="primary"
-              class="submit"
-              :loading="loading"
-              @click="onRegister"
-            >
-              注册
-            </el-button>
-          </el-form>
-        </el-tab-pane>
-      </el-tabs>
-    </el-card>
+      <!-- 下方登录 / 注册 -->
+      <div class="login-form">
+        <el-tabs v-model="mode" stretch>
+          <el-tab-pane label="登录" name="login">
+            <el-form :model="loginForm" @submit.prevent="onLogin">
+              <el-form-item>
+                <el-input
+                  v-model="loginForm.username"
+                  placeholder="用户名"
+                  size="large"
+                  @keyup.enter="onLogin"
+                >
+                  <template #prefix><el-icon><User /></el-icon></template>
+                </el-input>
+              </el-form-item>
+              <el-form-item>
+                <el-input
+                  v-model="loginForm.password"
+                  type="password"
+                  placeholder="密码"
+                  size="large"
+                  show-password
+                  @keyup.enter="onLogin"
+                >
+                  <template #prefix><el-icon><Lock /></el-icon></template>
+                </el-input>
+              </el-form-item>
+              <el-button
+                type="primary"
+                class="submit"
+                size="large"
+                :loading="loading"
+                @click="onLogin"
+              >
+                登录
+              </el-button>
+            </el-form>
+          </el-tab-pane>
+
+          <el-tab-pane label="注册" name="register">
+            <el-form :model="registerForm" @submit.prevent="onRegister">
+              <el-form-item>
+                <el-input v-model="registerForm.username" placeholder="用户名" size="large">
+                  <template #prefix><el-icon><User /></el-icon></template>
+                </el-input>
+              </el-form-item>
+              <el-form-item>
+                <el-input v-model="registerForm.email" placeholder="邮箱" size="large">
+                  <template #prefix><el-icon><Message /></el-icon></template>
+                </el-input>
+              </el-form-item>
+              <el-form-item>
+                <el-input
+                  v-model="registerForm.password"
+                  type="password"
+                  placeholder="密码"
+                  size="large"
+                  show-password
+                >
+                  <template #prefix><el-icon><Lock /></el-icon></template>
+                </el-input>
+              </el-form-item>
+              <el-button
+                type="primary"
+                class="submit"
+                size="large"
+                :loading="loading"
+                @click="onRegister"
+              >
+                注册
+              </el-button>
+            </el-form>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
+import { ChatDotRound, Lock, Message, User } from '@element-plus/icons-vue'
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -109,20 +140,68 @@ async function onRegister() {
 
 <style scoped>
 .login-page {
-  height: 100vh;
+  min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--el-fill-color-light);
+  padding: 24px;
+  box-sizing: border-box;
+  background: linear-gradient(
+    160deg,
+    var(--el-color-primary-light-9) 0%,
+    var(--el-bg-color) 45%
+  );
 }
 .login-card {
-  width: 380px;
+  width: 400px;
+  max-width: 100%;
+  padding: 40px 36px 32px;
+  box-sizing: border-box;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(30, 41, 59, 0.08);
 }
-.title {
+
+/* ---- 顶部品牌区 ---- */
+.login-brand {
   text-align: center;
-  margin: 0 0 12px;
+}
+.brand-logo {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 16px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+  color: #ffffff;
+  background: linear-gradient(
+    135deg,
+    var(--el-color-primary-dark-2) 0%,
+    var(--el-color-primary) 100%
+  );
+}
+.brand-title {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+.brand-desc {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+/* ---- 下方登录/注册 ---- */
+.login-form {
+  border-top: 1px solid var(--el-border-color-lighter);
+  padding-top: 16px;
 }
 .submit {
   width: 100%;
+  margin-top: 4px;
 }
 </style>
