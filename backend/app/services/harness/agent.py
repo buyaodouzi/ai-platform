@@ -36,9 +36,10 @@ async def run(
     model_config: dict,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
+    tool_ids: frozenset[int] | None = None,
 ) -> AIMessage:
     """非流式：跑完整张图，返回最终 AI 消息。"""
-    graph = get_agent_graph(model_config, enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids)
     result = await graph.ainvoke({"messages": messages})
     return result["messages"][-1]
 
@@ -48,9 +49,10 @@ async def run_with_usage(
     model_config: dict,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
+    tool_ids: frozenset[int] | None = None,
 ) -> tuple[str, dict]:
     """非流式：跑完整张图，返回 (最终文本, 累计 token 用量)。"""
-    graph = get_agent_graph(model_config, enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids)
     result = await graph.ainvoke({"messages": messages})
     last = result["messages"][-1]
     text = last.content if hasattr(last, "content") else str(last)
@@ -68,9 +70,10 @@ async def stream(
     model_config: dict,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
+    tool_ids: frozenset[int] | None = None,
 ):
     """流式：逐 chunk 产出 (message_chunk, metadata)，由端点层组装 SSE。"""
-    graph = get_agent_graph(model_config, enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids)
     async for chunk, meta in graph.astream(
         {"messages": messages}, stream_mode="messages"
     ):

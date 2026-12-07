@@ -41,11 +41,15 @@ def _build_llm(model_config: dict) -> ChatOpenAI:
 
 
 def _active_tools(
+    tool_ids: frozenset[int] | None = None,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ) -> list:
-    """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具。"""
-    tools: list = build_builtin_tools()
+    """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具。
+
+    tool_ids 非空时内置工具按指定 id 精确过滤（成员/Agent 按 tool_ids 绑定工具）。
+    """
+    tools: list = build_builtin_tools(tool_ids)
     tools.extend(build_skill_tools(enabled_skill_ids))
     tools.extend(build_mcp_tools(enabled_mcp_ids))
     return tools
@@ -53,10 +57,11 @@ def _active_tools(
 
 def build_agent(
     model_config: dict,
+    tool_ids: frozenset[int] | None = None,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
-    tools = _active_tools(enabled_skill_ids, enabled_mcp_ids)
+    tools = _active_tools(tool_ids, enabled_skill_ids, enabled_mcp_ids)
     llm = _build_llm(model_config).bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
@@ -73,7 +78,7 @@ def build_agent(
     return builder.compile()
 
 
-# 全局 agent 图缓存：按「用户已启用 skill 集合 + mcp 集合」分 key，TTL 惰性重建。
+# 全局 agent 图缓存：按「内置工具 id 集合 + 用户已启用 skill 集合 + mcp 集合」分 key，TTL 惰性重建。
 _graph_lock = threading.Lock()
 _graph_cache: dict = {}
 GRAPH_TTL = 30.0  # 秒
@@ -81,15 +86,16 @@ GRAPH_TTL = 30.0  # 秒
 
 def get_agent_graph(
     model_config: dict,
+    tool_ids: frozenset[int] | None = None,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ):
     """获取 agent 图；超过 TTL 后按需重建，从而热加载最新工具集与已发布 skill/mcp。"""
-    key = (model_config.get("model"), enabled_skill_ids, enabled_mcp_ids)
+    key = (model_config.get("model"), tool_ids, enabled_skill_ids, enabled_mcp_ids)
     now = time.time()
     with _graph_lock:
         entry = _graph_cache.get(key)
         if entry is None or (now - entry[0]) > GRAPH_TTL:
-            entry = (now, build_agent(model_config, enabled_skill_ids, enabled_mcp_ids))
+            entry = (now, build_agent(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids))
             _graph_cache[key] = entry
         return entry[1]

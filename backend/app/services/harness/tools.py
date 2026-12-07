@@ -58,14 +58,19 @@ def _one_builtin_tool(t: dict) -> StructuredTool:
     return StructuredTool.from_function(func, name=name, description=desc, args_schema=args_model)
 
 
-def build_builtin_tools() -> list:
-    """拉取管理后台的内置工具，构建为远程工具；失败返回空列表。"""
+def build_builtin_tools(tool_ids: set[int] | None = None) -> list:
+    """拉取管理后台的内置工具，构建为远程工具；失败返回空列表。
+
+    tool_ids 非空时只保留指定 id 的工具（成员按 agent.tool_ids 精确过滤）。
+    """
     try:
         resp = httpx.get(KB_TOOLS_URL, headers=_AUTH_HEADERS, timeout=15.0)
         resp.raise_for_status()
         tools = resp.json()
     except Exception:
         return []
+    if tool_ids is not None:
+        tools = [t for t in tools if t.get("id") in tool_ids]
     return [_one_builtin_tool(t) for t in tools if t.get("enabled") == 1]
 
 

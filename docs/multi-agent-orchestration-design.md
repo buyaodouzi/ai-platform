@@ -273,14 +273,14 @@ SSE 事件建议：`plan`（主管拆解）、`step_start`、`step_done`、`fina
 
 | # | 任务 | 说明 | 优先级 |
 | --- | --- | --- | --- |
-| 1 | 运行记录可视化 | 管理后台编排页加「运行历史 + 每步 trace」视图（后端 `GET /orchestrations/runs/{id}` 已就绪，缺前端） | 高 |
+| 1 | 运行记录可视化 | ✅ 已完成：编排页「运行历史 + 每步 trace」视图（`GET /orchestrations/runs/{id}`） | 高 |
 | 2 | approve 后更新 run 状态 | 审批通过把 run 从 `interrupted` → `success`（需加 `PATCH /orchestrations/runs/{id}`） | 中 |
-| 3 | 按步精确扣费 + 预算强制 | 每个 worker 调用后 `consume`，超 `budget_points` 提前终止（当前仅入口 check，total_points=0） | 高 |
-| 4 | 成员按 tool_ids 过滤工具 | 当前成员绑定所有 enabled 内置工具，应按 `agent.tool_ids` 精确过滤 | 中 |
-| 5 | 并行执行无依赖 worker | 主管拆解时标记依赖，无依赖 worker 并行跑（降延迟） | 中 |
+| 3 | 按步精确扣费 + 预算强制 | ✅ 已完成：每步 `consume`，超 `budget_points` 提前终止（`budget_exceeded`） | 高 |
+| 4 | 成员按 tool_ids 过滤工具 | ✅ 已完成：harness `build_builtin_tools(tool_ids)` + `run_with_usage(..., tool_ids)`，`_run_member` 传 `agent.tool_ids` | 中 |
+| 5 | 并行执行无依赖 worker | ✅ 已完成（无依赖并行，`asyncio.gather`）；有依赖 DAG 仍待做 | 中 |
 | 6 | 人机审批草稿持久化 | `_PENDING` 进程内字典 → Redis/DB（重启不丢、多实例） | 中 |
 | 7 | 多 Agent 评估基线 | 复用评估模块，新增「主管路由准确率 / 成员正确率 / 成本 / 延迟」用例 | 中 |
-| 8 | 成员失败降级 | worker 失败 → 主管补位 / 重试 / 跳过，避免整run失败 | 中 |
+| 8 | 成员失败降级 | ✅ 已完成：重试 2 次 → 主管补位（`MEMBER_MAX_RETRIES=2`，step 带 `failed` 标志） | 中 |
 | 9 | 上下文压缩 | 多轮历史过长时摘要压缩，避免 token 膨胀 | 低 |
 | 10 | Handoff / Swarm 动态路由 | Phase 3：客服路由、动态协作 | 低 |
 
@@ -323,6 +323,71 @@ SSE 事件建议：`plan`（主管拆解）、`step_start`、`step_done`、`fina
 2. **再补失败降级 + 验证节点**（#8 + mission keeper）——防错误级联与提前终止。
 3. **然后并行 + 上下文压缩**（#5/#9）——降延迟、控 token。
 4. **长期：隔离 + 凭据**（七层里执行/身份两层）——有生成代码或高权限工具时再上。
+
+## 13. 通信与状态管理（实际实现说明）
+
+> 实际落地与 §4 的 LangGraph `StateGraph` 草图不同：运行面用手工编排（`run_supervisor` 异步生成器），没有用 LangGraph 的共享 State 对象。本节说明真实实现。
+
+### 13.1 主 Agent 与子 Agent 如何通信
+
+**结论：通过编排器中转的「文本消息传递」，不是 Agent 之间直接对话。** 单向两轮：
+
+```
+用户需求
+  │
+  ▼
+① 主管(LLM) ──输出 JSON 计划──▶ 编排器
+     [{"agent_id":5,"instruction":"检索退款政策"},
+      {"agent_id":6,"instruction":"写客服话术"}]
+  │
+  ▼
+② 编排器 ──把 instruction 文本发给对应成员──▶ 子 Agent
+     （成员拿到 [system_prompt, instruction]，自己跑 LangGraph）
+  │
+  ▼
+③ 子 Agent ──返回 output 文本──▶ 编排器
+  │
+  ▼
+④ 主管(LLM) ──汇总所有 output──▶ 最终答案
+```
+
+| 环节 | 代码位置 | 通信内容 |
+| --- | --- | --- |
+| 主管拆解 | `services/orchestration.py::_plan`（`_PLAN_PROMPT`） | 主管收到「成员清单(id/名称/简介) + 用户需求」，输出 JSON 计划（每步 `{agent_id, instruction}`） |
+| 下发任务 | `services/orchestration.py::_run_member` | 编排器把 `instruction` 拼成 `[SystemMessage(成员人设), HumanMessage(指令)]` 传给成员 |
+| 成员返回 | `_run_member` 返回值 | 成员输出一段文本 |
+| 主管汇总 | `services/orchestration.py::_aggregate`（`_AGG_PROMPT`） | 主管收到「用户需求 + 各成员结果」，输出最终答案 |
+
+要点：
+- **子 Agent 之间不直接通信**，都只跟编排器/主管打交道（中央编排「agents as tools」模式）。
+- **通信契约是隐式纯文本**：计划 `instruction` 是纯文本，结果也是纯文本，无类型化 schema（对应 §12.2「交接丢上下文」）。
+- **成员上下文隔离**：每个成员只拿自己的 `[system_prompt, instruction]`，看不到其它成员输出，避免上下文膨胀与错误级联。
+
+### 13.2 状态如何管理
+
+**结论：状态 = 编排器函数里的进程内局部变量，每个 Agent 本身无状态（一次无状态 LLM 调用）。**
+
+| 类别 | 位置 | 内容 |
+| --- | --- | --- |
+| 运行时状态 | `run_supervisor` 局部变量 | `plan`（计划步骤列表）、`results`（成员结果）、`total_points`（累计积分）、`budget`（预算上限） |
+| 会话历史 | `conversation` / `message` | 用户/助手消息（跨轮次） |
+| 运行 trace | `orchestration_run` | plan / input / output / status / latency_ms / total_points / trace_id |
+| 每步 trace | `orchestration_step` | 每步 agent / instruction / output / tokens / points / latency_ms |
+| 审批草稿 | `_PENDING`（进程内字典） | 待人工审批草稿（未持久化，TODO #6） |
+
+要点：
+- **无 LangGraph 共享 State 对象**：§4.1 的 `OrchestrationState` 是设计草图，实际改用手工编排（`async for` 生成器 + `asyncio.gather`），更简单直接。
+- **每个 Agent 调用无状态**：输入（`system_prompt + instruction`）→ 输出（文本），不保存任何东西。
+- **成员上下文隔离**：好处是上下文不随成员数膨胀、单个成员出错不污染其它成员；代价是「成员依赖上游结果」需要改造（带依赖标记的分组并行 + 共享上下文；#5 已做无依赖并行，有依赖仍待做）。
+
+### 13.3 演进方向（更强通信/状态）
+
+| 方向 | 说明 |
+| --- | --- |
+| 类型化交接 | plan/result 从纯文本 → typed schema（任务/输入/期望输出/状态），可校验（对应 §12.2「交接丢上下文」） |
+| Agent 间直接通信 | A2A 协议（Agent Cards + 消息）或共享 blackboard（多写者单读者） |
+| LangGraph 共享 State | 用真正的 `StateGraph` 持 messages/plan/worker_outputs，支持 checkpoint 恢复 |
+| 依赖型并行 | plan 加依赖字段，DAG 拓扑排序分批并行（当前 #5 只做了无依赖并行） |
 
 ---
 
