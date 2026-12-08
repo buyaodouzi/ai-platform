@@ -17,7 +17,6 @@ from sqlalchemy import select
 
 from app.api.deps import DbSession, get_current_active_user
 from app.crud import conversation as conversation_crud
-from app.models.message import Message
 from app.models.user import User
 from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
@@ -50,7 +49,7 @@ async def chat(
     current_user: User = Depends(get_current_active_user),
 ) -> StreamingResponse:
     conv = await conversation_crud.get(db, conversation_id)
-    if conv is None or conv.user_id != current_user.id:
+    if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
 
     # 1. 落库用户消息
@@ -60,14 +59,11 @@ async def chat(
         obj_in={"role": "user", "content": payload.content},
     )
 
-    # 2. 取完整历史并转 LangChain 消息（历史唯一来源是 MySQL）
-    result = await db.execute(
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at)
-    )
+    # 2. 取完整历史并转 LangChain 消息（历史唯一来源是本地 SQLite）
+    messages = await conversation_crud.get_messages(db, conversation_id)
     history = [
-        {"role": m.role, "content": m.content} for m in result.scalars().all()
+        {"role": m["role"], "content": m["content"], "id": f"msg-{m['id']}"}
+        for m in messages
     ]
     lc_messages = harness_agent.to_langchain_messages(history)
 
@@ -96,9 +92,7 @@ async def chat(
         yield _sse(
             {
                 "type": "user",
-                "message": MessageOut.model_validate(user_msg).model_dump(
-                    mode="json"
-                ),
+                "message": MessageOut(**user_msg).model_dump(mode="json"),
             }
         )
 
@@ -113,9 +107,15 @@ async def chat(
         seen_tools: set[str] = set()
         total_prompt = 0
         total_completion = 0
-        model_config = await quota.resolve_model(current_user.username, conv.model) or {}
+        model_config = await quota.resolve_model(current_user.username, conv["model"]) or {}
         try:
-            async for chunk, _meta in harness_agent.stream(lc_messages, model_config, enabled_skill_ids, enabled_mcp_ids):
+            async for chunk, _meta in harness_agent.stream(
+                lc_messages,
+                model_config,
+                enabled_skill_ids,
+                enabled_mcp_ids,
+                thread_id=str(conversation_id),
+            ):
                 if isinstance(chunk, AIMessageChunk):
                     if chunk.content:
                         answer_parts.append(chunk.content)
@@ -143,7 +143,7 @@ async def chat(
 
         # 上报用量
         if total_prompt or total_completion:
-            await quota.consume(current_user.username, conv.model, total_prompt, total_completion)
+            await quota.consume(current_user.username, conv["model"], total_prompt, total_completion)
 
         # 3. 落库助手消息
         full_answer = "".join(answer_parts) or error or ""
@@ -155,9 +155,7 @@ async def chat(
         yield _sse(
             {
                 "type": "done",
-                "message": MessageOut.model_validate(assistant_msg).model_dump(
-                    mode="json"
-                ),
+                "message": MessageOut(**assistant_msg).model_dump(mode="json"),
             }
         )
 

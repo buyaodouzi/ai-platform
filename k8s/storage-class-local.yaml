@@ -1,0 +1,9 @@
+# 本地验证用 StorageClass（替代阿里云 CSI diskplugin.csi.alibabacloud.com）
+# Docker Desktop 内置的 local-path provisioner，reclaimPolicy 保持 Retain 与生产一致
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ssd-retain
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

@@ -3,19 +3,25 @@
 这是 harness 的「大脑」：LLM 决定直接回答还是调用工具，工具结果喂回 LLM 循环。
 P0 以无状态形式跑在控制面内（每次由端点层传入完整历史，历史唯一来源是 MySQL）；
 P1 抽成独立 harness-runtime 镜像后，本文件仍是核心。
+
+checkpoint：会话状态通过 AsyncSqliteSaver 持久化到 SQLite（模型A：每用户 Pod 落 PVC /data）。
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Annotated, TypedDict
 
+import aiosqlite
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.core.config import settings
+from app.services.harness.context import trim_langchain_messages
 from app.services.harness.mcp_tools import build_mcp_tools
 from app.services.harness.tools import build_builtin_tools, build_skill_tools
 
@@ -24,6 +30,39 @@ class AgentState(TypedDict):
     """agent 状态：会话消息列表，add_messages 归并（去重、按 id 合并）。"""
 
     messages: Annotated[list, add_messages]
+
+
+# ---- LangGraph checkpoint（SQLite 持久化）----
+_checkpointer: AsyncSqliteSaver | None = None
+_checkpoint_conn: aiosqlite.Connection | None = None
+
+
+async def init_checkpointer() -> None:
+    """启动时初始化 checkpointer：建连接 + 建表（幂等）。"""
+    global _checkpointer, _checkpoint_conn
+    if _checkpointer is not None:
+        return
+    path = os.path.abspath(settings.checkpoint_db_path)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    _checkpoint_conn = await aiosqlite.connect(path)
+    _checkpointer = AsyncSqliteSaver(_checkpoint_conn)
+    await _checkpointer.setup()
+
+
+async def close_checkpointer() -> None:
+    """关闭时释放 checkpointer 连接。"""
+    global _checkpointer, _checkpoint_conn
+    if _checkpoint_conn is not None:
+        await _checkpoint_conn.close()
+    _checkpointer = None
+    _checkpoint_conn = None
+
+
+def get_checkpointer() -> AsyncSqliteSaver:
+    """获取共享 checkpointer（需先 init_checkpointer）。"""
+    if _checkpointer is None:
+        raise RuntimeError("checkpointer 未初始化，请先调用 init_checkpointer()")
+    return _checkpointer
 
 
 def _build_llm(model_config: dict) -> ChatOpenAI:
@@ -65,7 +104,9 @@ def build_agent(
     llm = _build_llm(model_config).bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
-        response = llm.invoke(state["messages"])
+        # 上下文裁剪：checkpoint 存全量，喂给 LLM 只保留近期（Last-N + token 预算）
+        messages = trim_langchain_messages(state["messages"])
+        response = llm.invoke(messages)
         return {"messages": [response]}
 
     builder = StateGraph(AgentState)
@@ -75,7 +116,7 @@ def build_agent(
     builder.add_conditional_edges("agent", tools_condition)
     builder.add_edge("tools", "agent")
 
-    return builder.compile()
+    return builder.compile(checkpointer=get_checkpointer())
 
 
 # 全局 agent 图缓存：按「内置工具 id 集合 + 用户已启用 skill 集合 + mcp 集合」分 key，TTL 惰性重建。

@@ -1,0 +1,13 @@
+# 存储类：数据不随 PVC 删除而删除（reclaimPolicy: Retain）
+# 生产用阿里云 CSI；本地测试可换成 kubernetes.io/no-provisioner + 手动 PV
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ssd-retain
+provisioner: diskplugin.csi.alibabacloud.com   # 阿里云块存储 CSI
+parameters:
+  type: cloud_essd    # 阿里云 ESSD 云盘
+  fsType: ext4
+reclaimPolicy: Retain                 # 关键：误删 PVC 时底层 PV 与数据仍保留
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer

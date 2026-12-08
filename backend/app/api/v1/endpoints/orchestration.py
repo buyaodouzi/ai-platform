@@ -13,7 +13,7 @@ from app.crud import conversation as conversation_crud
 from app.models.user import User
 from app.schemas.conversation import MessageOut
 from app.services import orchestration as orch_svc
-from app.services import quota
+from app.services import quota, sqlite_store
 
 router = APIRouter()
 
@@ -30,10 +30,6 @@ class ApprovalRequest(BaseModel):
     approved: bool
 
 
-# 待审批草稿：conversation_id -> 草稿内容（MVP 用进程内字典，单实例语义）
-_PENDING: dict[int, str] = {}
-
-
 @router.get("/orchestrations")
 async def list_orchestrations(current_user: User = Depends(get_current_active_user)) -> list[dict]:
     return await orch_svc.list_orchestrations()
@@ -47,12 +43,12 @@ async def orchestrate(
     current_user: User = Depends(get_current_active_user),
 ) -> StreamingResponse:
     conv = await conversation_crud.get(db, conversation_id)
-    if conv is None or conv.user_id != current_user.id:
+    if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
-    if conv.mode != "orchestration" or not conv.orchestration_id:
+    if conv["mode"] != "orchestration" or not conv["orchestration_id"]:
         raise HTTPException(status_code=400, detail="当前会话不是编排模式")
 
-    orch = await orch_svc.fetch_orchestration(conv.orchestration_id)
+    orch = await orch_svc.fetch_orchestration(conv["orchestration_id"])
     if orch is None:
         raise HTTPException(status_code=404, detail="编排不存在或未启用")
 
@@ -65,7 +61,7 @@ async def orchestrate(
     async def gen():
         yield _sse({
             "type": "user",
-            "message": MessageOut.model_validate(user_msg).model_dump(mode="json"),
+            "message": MessageOut(**user_msg).model_dump(mode="json"),
         })
         quota_info = await quota.check(current_user.username)
         if not quota_info.get("allowed", True):
@@ -119,7 +115,7 @@ async def orchestrate(
         human_review = bool(orch.get("human_review"))
         status = "failed" if error else ("interrupted" if (final_text and human_review) else "success")
         # 回写运行记录（plan + 每步 trace + 输出 + 状态 + 积分），打通可观测
-        await orch_svc.record_run(conv.orchestration_id, {
+        await orch_svc.record_run(conv["orchestration_id"], {
             "conversation_id": conversation_id,
             "trace_id": f"orch-{conversation_id}-{int(time.time() * 1000)}",
             "input": user_request,
@@ -135,7 +131,7 @@ async def orchestrate(
         if error or not final_text:
             return
         if human_review:
-            _PENDING[conversation_id] = final_text
+            await sqlite_store.set_pending(conversation_id, final_text)
             yield _sse({"type": "approval_request", "content": final_text})
         else:
             assistant_msg = await conversation_crud.add_message(
@@ -144,7 +140,7 @@ async def orchestrate(
             )
             yield _sse({
                 "type": "done",
-                "message": MessageOut.model_validate(assistant_msg).model_dump(mode="json"),
+                "message": MessageOut(**assistant_msg).model_dump(mode="json"),
             })
 
     return StreamingResponse(gen(), media_type="text/event-stream")
@@ -158,9 +154,9 @@ async def approval(
     current_user: User = Depends(get_current_active_user),
 ) -> dict:
     conv = await conversation_crud.get(db, conversation_id)
-    if conv is None or conv.user_id != current_user.id:
+    if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
-    draft = _PENDING.pop(conversation_id, None)
+    draft = await sqlite_store.pop_pending(conversation_id)
     if draft is None:
         raise HTTPException(status_code=404, detail="没有待审批内容")
 
@@ -171,6 +167,6 @@ async def approval(
         )
         return {
             "ok": True,
-            "message": MessageOut.model_validate(assistant_msg).model_dump(mode="json"),
+            "message": MessageOut(**assistant_msg).model_dump(mode="json"),
         }
     return {"ok": True, "rejected": True, "message": None}

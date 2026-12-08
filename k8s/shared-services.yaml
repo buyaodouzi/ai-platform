@@ -1,0 +1,198 @@
+# ============================================================
+# 共享控制面服务（每用户 Pod 依赖的外部共享资源）
+# 部署一次，所有用户实例复用。生产可换成托管服务（RDS MySQL / 云向量库）。
+# ============================================================
+
+# ---- 1. 密钥（用户实例通过 SecretKeyRef 引用）----
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ai-platform-secrets
+  namespace: ai-platform
+type: Opaque
+stringData:
+  # 占位值——部署前用真实值覆盖（kubectl create secret 或 CI 注入）
+  kb-service-api-key: "kb-internal-REPLACE-ME"
+  deepseek-api-key: "sk-REPLACE-ME"
+  dashscope-api-key: "sk-REPLACE-ME"
+  db-password: "REPLACE-ME"
+  secret-key: "REPLACE-ME-long-random-string"
+
+---
+# ---- 2. 共享 MySQL（users/workspaces/user_config/agent/document 仍在共享库）----
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: ai-platform
+  labels: { app: ai-platform, component: shared-mysql }
+spec:
+  selector: { app: ai-platform, component: shared-mysql }
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: ai-platform
+  labels: { app: ai-platform, component: shared-mysql }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ai-platform, component: shared-mysql }
+  template:
+    metadata:
+      labels: { app: ai-platform, component: shared-mysql }
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: ai-platform-secrets, key: db-password }
+            - name: MYSQL_DATABASE
+              value: ai_platform
+            - name: MYSQL_USER
+              value: ai_platform
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: ai-platform-secrets, key: db-password }
+          ports: [{ containerPort: 3306 }]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: shared-mysql-data
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-mysql-data
+  namespace: ai-platform
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ssd-retain
+  resources:
+    requests:
+      storage: 20Gi
+
+---
+# ---- 3. 共享向量库（Qdrant）----
+apiVersion: v1
+kind: Service
+metadata:
+  name: qdrant
+  namespace: ai-platform
+  labels: { app: ai-platform, component: shared-qdrant }
+spec:
+  selector: { app: ai-platform, component: shared-qdrant }
+  ports:
+    - name: http
+      port: 6333
+      targetPort: 6333
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qdrant
+  namespace: ai-platform
+  labels: { app: ai-platform, component: shared-qdrant }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ai-platform, component: shared-qdrant }
+  template:
+    metadata:
+      labels: { app: ai-platform, component: shared-qdrant }
+    spec:
+      containers:
+        - name: qdrant
+          image: qdrant/qdrant:latest
+          ports: [{ containerPort: 6333 }]
+          volumeMounts:
+            - name: storage
+              mountPath: /qdrant/storage
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: shared-qdrant-storage
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-qdrant-storage
+  namespace: ai-platform
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ssd-retain
+  resources:
+    requests:
+      storage: 20Gi
+
+---
+# ---- 4. 共享前端（Nginx SPA，所有用户复用；/api 由 ingress 转 router）----
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-frontend
+  namespace: ai-platform
+  labels: { app: ai-platform, component: shared-frontend }
+spec:
+  selector: { app: ai-platform, component: shared-frontend }
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-frontend
+  namespace: ai-platform
+  labels: { app: ai-platform, component: shared-frontend }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: ai-platform, component: shared-frontend }
+  template:
+    metadata:
+      labels: { app: ai-platform, component: shared-frontend }
+    spec:
+      containers:
+        - name: frontend
+          image: "{{FRONTEND_IMAGE}}"
+          ports: [{ containerPort: 80 }]
+          readinessProbe:
+            httpGet: { path: /, port: 80 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+
+---
+# ---- 5. 控制面 admin（agent-knowledge-base）----
+# 注：admin 是独立系统（另一仓库），此处只给用户实例依赖的 Service 名称约定：
+#   Service 名 `agent-kb-backend`，端口 8001。
+# 部署时由 agent-knowledge-base 的 K8s 清单负责，或通过 ExternalName 指向已有实例：
+#   apiVersion: v1
+#   kind: Service
+#   metadata: { name: agent-kb-backend, namespace: ai-platform }
+#   spec:
+#     type: ExternalName
+#     externalName: agent-kb-backend.agent-knowledge-base.svc.cluster.local
+#     ports: [{ port: 8001 }]

@@ -1,0 +1,22 @@
+# ============================================================
+# 轻量 Gateway（ai-router）镜像
+# 构建上下文 = k8s/ 目录：
+#     docker build -f k8s/Dockerfile.router -t ai-router:latest k8s/
+# ============================================================
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# router 唤醒冷启动实例时需 import provisioner（渲染 user-instance.yaml + 调 K8s API）
+COPY router.py provisioner.py user-instance.yaml ./
+
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
+    fastapi uvicorn httpx pyjwt pyyaml kubernetes
+
+EXPOSE 8000
+
+CMD ["uvicorn", "router:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -6,7 +6,6 @@ from sqlalchemy import select
 
 from app.api.deps import DbSession, get_current_active_user
 from app.crud import conversation as conversation_crud
-from app.models.message import Message
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.conversation import (
@@ -36,6 +35,17 @@ async def _default_workspace_id(db: DbSession) -> int:
     return ws.id
 
 
+async def _workspace_name(db: DbSession, workspace_id: int | None) -> str | None:
+    """工作区名（反范式化进 SQLite，避免跨库 join）。"""
+    if workspace_id is None:
+        return None
+    result = await db.execute(
+        select(Workspace).where(Workspace.id == workspace_id)
+    )
+    ws = result.scalar_one_or_none()
+    return ws.name if ws else None
+
+
 @router.get("", response_model=list[ConversationOut])
 async def list_conversations(
     db: DbSession,
@@ -58,12 +68,14 @@ async def create_conversation(
     current_user: User = Depends(get_current_active_user),
 ) -> ConversationOut:
     workspace_id = payload.workspace_id or await _default_workspace_id(db)
-    conv = await conversation_crud.create(
+    workspace_name = await _workspace_name(db, workspace_id)
+    return await conversation_crud.create(
         db,
         obj_in={
             "user_id": current_user.id,
             "title": payload.title or "新对话",
             "workspace_id": workspace_id,
+            "workspace_name": workspace_name,
             "model": payload.model,
             "reasoning_level": payload.reasoning_level,
             "mode": payload.mode,
@@ -73,7 +85,6 @@ async def create_conversation(
             "orchestration_name": payload.orchestration_name,
         },
     )
-    return await conversation_crud.get_with_relations(db, conv.id)
 
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
@@ -83,7 +94,7 @@ async def get_conversation(
     current_user: User = Depends(get_current_active_user),
 ) -> ConversationDetail:
     obj = await conversation_crud.get_with_messages(db, conversation_id)
-    if obj is None or obj.user_id != current_user.id:
+    if obj is None or obj["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
     return obj
 
@@ -96,11 +107,12 @@ async def update_conversation(
     current_user: User = Depends(get_current_active_user),
 ) -> ConversationOut:
     obj = await conversation_crud.get(db, conversation_id)
-    if obj is None or obj.user_id != current_user.id:
+    if obj is None or obj["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
-    await conversation_crud.update(
-        db, obj=obj, obj_in=payload.model_dump(exclude_unset=True)
-    )
+    obj_in = payload.model_dump(exclude_unset=True)
+    if "workspace_id" in obj_in:
+        obj_in["workspace_name"] = await _workspace_name(db, obj_in["workspace_id"])
+    await conversation_crud.update(db, obj=obj, obj_in=obj_in)
     return await conversation_crud.get_with_relations(db, conversation_id)
 
 
@@ -116,12 +128,18 @@ async def copy_conversation(
     current_user: User = Depends(get_current_active_user),
 ) -> ConversationOut:
     obj = await conversation_crud.get(db, conversation_id)
-    if obj is None or obj.user_id != current_user.id:
+    if obj is None or obj["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
+    workspace_name = (
+        await _workspace_name(db, payload.workspace_id)
+        if payload.workspace_id is not None
+        else None
+    )
     return await conversation_crud.copy(
         db,
         conversation_id=conversation_id,
         workspace_id=payload.workspace_id,
+        workspace_name=workspace_name,
     )
 
 
@@ -133,7 +151,7 @@ async def add_message(
     current_user: User = Depends(get_current_active_user),
 ) -> StreamingResponse:
     conv = await conversation_crud.get(db, conversation_id)
-    if conv is None or conv.user_id != current_user.id:
+    if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
 
     # 存储用户消息
@@ -143,25 +161,16 @@ async def add_message(
         obj_in={"role": "user", "content": payload.content},
     )
 
-    # 取完整历史
-    result = await db.execute(
-        select(Message)
-        .where(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at)
-    )
-    history = [
-        {"role": m.role, "content": m.content}
-        for m in result.scalars().all()
-    ]
+    # 取完整历史（本地 SQLite）
+    messages = await conversation_crud.get_messages(db, conversation_id)
+    history = [{"role": m["role"], "content": m["content"]} for m in messages]
 
     async def gen():
         # 1. 回传用户消息
         yield _sse(
             {
                 "type": "user",
-                "message": MessageOut.model_validate(user_msg).model_dump(
-                    mode="json"
-                ),
+                "message": MessageOut(**user_msg).model_dump(mode="json"),
             }
         )
         # 1.5 额度校验
@@ -178,9 +187,9 @@ async def add_message(
         try:
             async for kind, text in llm.chat_stream(
                 username=current_user.username,
-                model=conv.model,
+                model=conv["model"],
                 messages=history,
-                reasoning_level=conv.reasoning_level,
+                reasoning_level=conv["reasoning_level"],
             ):
                 if kind == "reasoning":
                     reasoning_parts.append(text)
@@ -196,7 +205,7 @@ async def add_message(
             yield _sse({"type": "error", "content": error})
         # 2.5 上报用量
         if usage_prompt or usage_completion:
-            await quota.consume(current_user.username, conv.model, usage_prompt, usage_completion)
+            await quota.consume(current_user.username, conv["model"], usage_prompt, usage_completion)
         # 3. 存储助手消息并回传
         full_answer = "".join(answer_parts) or error or ""
         full_reasoning = "".join(reasoning_parts)
@@ -212,9 +221,7 @@ async def add_message(
         yield _sse(
             {
                 "type": "done",
-                "message": MessageOut.model_validate(assistant_msg).model_dump(
-                    mode="json"
-                ),
+                "message": MessageOut(**assistant_msg).model_dump(mode="json"),
             }
         )
 
@@ -228,6 +235,6 @@ async def delete_conversation(
     current_user: User = Depends(get_current_active_user),
 ) -> None:
     obj = await conversation_crud.get(db, conversation_id)
-    if obj is None or obj.user_id != current_user.id:
+    if obj is None or obj["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
     await conversation_crud.delete(db, obj=obj)

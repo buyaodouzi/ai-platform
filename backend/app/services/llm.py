@@ -5,6 +5,7 @@ import json
 import httpx
 
 from app.core.config import settings
+from app.services.harness.context import trim_dict_messages
 
 # reasoning_level（会话上的思考深度）-> DeepSeek 官方 reasoning_effort
 REASONING_EFFORT_MAP = {
@@ -42,6 +43,7 @@ async def chat(
     reasoning_level: str = "medium",
 ) -> str:
     """非流式调用，返回完整回复文本。"""
+    messages = trim_dict_messages(messages)
     cfg = await _resolve(username, model)
     url = f"{cfg['api_base'].rstrip('/')}/chat/completions"
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -68,6 +70,7 @@ async def chat_with_usage(
     reasoning_level: str = "medium",
 ) -> tuple[str, int, int]:
     """非流式调用，返回 (回复文本, prompt_tokens, completion_tokens)。"""
+    messages = trim_dict_messages(messages)
     cfg = await _resolve(username, model)
     url = f"{cfg['api_base'].rstrip('/')}/chat/completions"
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -100,6 +103,7 @@ async def chat_stream(
     reasoning_level: str = "medium",
 ):
     """流式调用，逐段 yield (kind, text)，kind 为 reasoning / content / usage。"""
+    messages = trim_dict_messages(messages)
     cfg = await _resolve(username, model)
     url = f"{cfg['api_base'].rstrip('/')}/chat/completions"
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:

@@ -1,0 +1,158 @@
+# ============================================================
+# 每用户实例模板：PVC + Deployment + Service（模型 A）
+# 由 provisioner.py 渲染：替换 {{USER_ID}} / {{BACKEND_IMAGE}} / {{NAMESPACE}}
+# 一个用户 = 一个 Pod（backend 容器）+ 一块 PVC（/data）
+#
+# env 与 backend/app/core/config.py 严格对齐：
+#   DATA_DB_PATH        -> data_db_path        （会话 conversations + 消息 messages + 审批草稿 pending_approvals）
+#   CHECKPOINT_DB_PATH  -> checkpoint_db_path  （LangGraph AsyncSqliteSaver）
+#   DB_HOST/DB_PORT/... -> database_url        （共享 MySQL：users/workspaces/user_config/agent/document 仍在共享库）
+# ============================================================
+
+# ---- 1. 用户专属持久卷：独立于容器生命周期 ----
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ai-user-{{USER_ID}}-data
+  namespace: {{NAMESPACE}}
+  labels:
+    app: ai-platform
+    component: user-instance
+    user: "{{USER_ID}}"
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ssd-retain          # Retain 回收策略，见 storage-class.yaml
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# ---- 2. 用户专属后端实例 ----
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-user-{{USER_ID}}
+  namespace: {{NAMESPACE}}
+  labels:
+    app: ai-platform
+    component: user-instance
+    user: "{{USER_ID}}"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ai-platform
+      component: user-instance
+      user: "{{USER_ID}}"
+  template:
+    metadata:
+      labels:
+        app: ai-platform
+        component: user-instance
+        user: "{{USER_ID}}"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: backend
+          image: {{BACKEND_IMAGE}}
+          env:
+            # ---- 本地数据（PVC /data）----
+            - name: DATA_DB_PATH
+              value: /data/app.db
+            - name: CHECKPOINT_DB_PATH
+              value: /data/checkpoints.db
+            # ---- 上下文裁剪 ----
+            - name: CONTEXT_MAX_TOKENS
+              value: "16000"
+            - name: CONTEXT_MAX_MESSAGES
+              value: "50"
+            # ---- 共享 MySQL（控制面剩余表：users/workspaces/user_config/agent/document）----
+            - name: DB_HOST
+              value: mysql
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_NAME
+              value: ai_platform
+            - name: DB_USER
+              value: ai_platform
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ai-platform-secrets
+                  key: db-password
+            # ---- 共享向量库（Qdrant）----
+            - name: QDRANT_HOST
+              value: qdrant
+            - name: QDRANT_PORT
+              value: "6333"
+            # ---- 控制面（agent-knowledge-base 共享 admin）----
+            - name: AGENT_KB_BASE_URL
+              value: http://agent-kb-backend:8001/api/v1
+            - name: KB_SERVICE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ai-platform-secrets
+                  key: kb-service-api-key
+            # ---- LLM / Embedding 密钥 ----
+            - name: DEEPSEEK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ai-platform-secrets
+                  key: deepseek-api-key
+            - name: DASHSCOPE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ai-platform-secrets
+                  key: dashscope-api-key
+            - name: AGENT_MODEL
+              value: deepseek-chat
+            # ---- JWT ----
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ai-platform-secrets
+                  key: secret-key
+          ports:
+            - containerPort: 8000
+              name: http
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits:   { cpu: "1", memory: 1Gi }
+          readinessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: 8000 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 3
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ai-user-{{USER_ID}}-data
+
+---
+# ---- 3. 用户专属服务：供 Gateway 按用户路由 ----
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-user-{{USER_ID}}
+  namespace: {{NAMESPACE}}
+  labels:
+    app: ai-platform
+    component: user-instance
+    user: "{{USER_ID}}"
+spec:
+  selector:
+    app: ai-platform
+    component: user-instance
+    user: "{{USER_ID}}"
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000

@@ -43,6 +43,16 @@ class Settings(BaseSettings):
     agent_model: str = "deepseek-chat"
     agent_temperature: float = 0.0
 
+    # LangGraph checkpoint 持久化（SQLite；模型A 每用户 Pod 落 PVC /data）
+    checkpoint_db_path: str = "./data/checkpoints.db"
+
+    # 应用级 SQLite 持久化（会话 conversations + 消息 messages + 审批草稿 pending_approvals；模型A 落 PVC /data）
+    data_db_path: str = "./data/app.db"
+
+    # 上下文裁剪（trim）：token 预算 + Last-N 消息数硬上限
+    context_max_tokens: int = 16000
+    context_max_messages: int = 50
+
     # Embedding（阿里云 DashScope，OpenAI 兼容协议）
     dashscope_api_key: str = ""
     embedding_model: str = "text-embedding-v4"
