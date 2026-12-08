@@ -48,6 +48,13 @@ services:
       AGENT_KB_BASE_URL: ${AGENT_KB_BASE_URL:-http://agent-kb-backend:8001/api/v1}
       KB_SERVICE_API_KEY: ${KB_SERVICE_API_KEY}
       KB_TOOLS_URL: ${KB_TOOLS_URL:-http://agent-kb-backend:8001/api/v1/tools}
+      # 会话/checkpoint 本地 SQLite（Phase 2b 已从 MySQL 迁出），显式指定到挂载卷内
+      DATA_DB_PATH: /app/data/app.db
+      CHECKPOINT_DB_PATH: /app/data/checkpoints.db
+    # 会话/checkpoint SQLite 持久化：容器重建（--force-recreate）不丢数据。
+    # 备份：直接打包宿主机 ./data 目录；恢复：把 app.db/checkpoints.db 放回 ./data 再重启。
+    volumes:
+      - ./data:/app/data
     # 生产不映射公网端口，由 Nginx 反代
     command: sh -c "python -m scripts.init_db && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     networks:

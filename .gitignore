@@ -25,3 +25,10 @@ logs/
 
 # ---- 运行时上传文件 ----
 backend/uploads/
+
+# ---- 本地 SQLite 数据（每用户 Pod 的会话/checkpoint，勿入库）----
+backend/data/
+/data/                 # docker-compose.prod 后端持久化卷挂载点
+*.db
+*.db-wal
+*.db-shm
