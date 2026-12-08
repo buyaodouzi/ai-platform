@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.services.harness.context import trim_langchain_messages
 from app.services.harness.mcp_tools import build_mcp_tools
 from app.services.harness.tools import build_builtin_tools, build_skill_tools
+from app.services.harness.web_search import web_search_tools
 
 
 class AgentState(TypedDict):
@@ -84,13 +85,14 @@ def _active_tools(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
 ) -> list:
-    """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具。
+    """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具 + 联网搜索工具。
 
     tool_ids 非空时内置工具按指定 id 精确过滤（成员/Agent 按 tool_ids 绑定工具）。
     """
     tools: list = build_builtin_tools(tool_ids)
     tools.extend(build_skill_tools(enabled_skill_ids))
     tools.extend(build_mcp_tools(enabled_mcp_ids))
+    tools.extend(web_search_tools())
     return tools
 
 

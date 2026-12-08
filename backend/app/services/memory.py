@@ -82,12 +82,18 @@ async def store_memory_vector(user_id: int, conversation_id: int, summary: str) 
         from qdrant_client.models import PointStruct
 
         client = _qdrant_client()
-        # 复合 id：user_id:conversation_id，避免多用户 Pod 共享 Qdrant 时 id 冲突
+        # 复合 id：user_id:conversation_id 编码为确定性 UUID（Qdrant 点 id 只收整数/UUID），
+        # 避免多用户 Pod 共享 Qdrant 时 id 冲突，且同会话重复写入幂等覆盖。
+        import uuid
+
+        point_id = str(
+            uuid.uuid5(uuid.NAMESPACE_URL, f"{user_id}:{conversation_id}")
+        )
         client.upsert(
             collection_name=_MEMORY_COLLECTION,
             points=[
                 PointStruct(
-                    id=f"{user_id}:{conversation_id}",
+                    id=point_id,
                     vector=vec,
                     payload={
                         "user_id": user_id,

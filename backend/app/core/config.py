@@ -73,6 +73,25 @@ class Settings(BaseSettings):
     qdrant_port: int = 6333
     qdrant_collection: str = "documents"
 
+    # 模型路由（按查询复杂度路由到便宜/强模型，降本）
+    model_router_enabled: bool = False
+    model_router_simple_model: str = "deepseek-v4-flash"
+    model_router_complex_model: str = "deepseek-chat"
+    # 判为「复杂」的查询最小长度（字符）；短查询默认走便宜模型
+    model_router_complex_min_len: int = 40
+
+    # 语义缓存（按查询向量相似度命中缓存，避免重复调用 LLM）
+    semantic_cache_enabled: bool = False
+    semantic_cache_threshold: float = 0.95
+    semantic_cache_collection: str = "semantic_cache"
+
+    # 成本账单（按 token 单价计算每次调用成本，落库并汇总）
+    cost_billing_enabled: bool = True
+
+    # 联网搜索（Agent 工具 web_search；默认走 DuckDuckGo 无需 key）
+    web_search_enabled: bool = True
+    web_search_max_results: int = 5
+
     @property
     def database_url(self) -> str:
         return (

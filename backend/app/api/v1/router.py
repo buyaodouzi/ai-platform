@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     auth,
     chat,
     conversations,
+    cost,
     documents,
     health,
     mcps,
@@ -27,6 +28,7 @@ api_router.include_router(
 )
 api_router.include_router(chat.router, tags=["chat"])
 api_router.include_router(models.router, prefix="/models", tags=["models"])
+api_router.include_router(cost.router, prefix="/cost", tags=["cost"])
 api_router.include_router(agents.router, prefix="/agents", tags=["agents"])
 api_router.include_router(
     documents.router, prefix="/documents", tags=["documents"]

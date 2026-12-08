@@ -58,6 +58,18 @@ CREATE TABLE IF NOT EXISTS conversation_memories (
     last_message_id  INTEGER NOT NULL,
     updated_at       REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS llm_cost_log (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id            INTEGER NOT NULL,
+    username           TEXT NOT NULL,
+    model              TEXT NOT NULL,
+    prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+    completion_tokens  INTEGER NOT NULL DEFAULT 0,
+    cost_yuan          REAL NOT NULL DEFAULT 0,
+    created_at         REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cost_user_time ON llm_cost_log(user_id, created_at);
 """
 
 # 审批草稿过期时间（秒）：超时视为失效并清理（TTL）
@@ -384,3 +396,55 @@ async def delete_memory(conversation_id: int) -> None:
         "DELETE FROM conversation_memories WHERE conversation_id = ?", (conversation_id,)
     )
     await conn.commit()
+
+
+# ---------- 成本账单（LLM 调用成本） ----------
+
+async def record_cost(
+    user_id: int,
+    username: str,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    cost_yuan: float,
+) -> None:
+    """记录一次 LLM 调用成本。"""
+    conn = _get_conn()
+    await conn.execute(
+        "INSERT INTO llm_cost_log "
+        "(user_id, username, model, prompt_tokens, completion_tokens, cost_yuan, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (user_id, username, model, prompt_tokens, completion_tokens, cost_yuan, time.time()),
+    )
+    await conn.commit()
+
+
+async def cost_summary(user_id: int) -> dict:
+    """汇总某用户成本：按模型聚合 + 总计。"""
+    conn = _get_conn()
+    cursor = await conn.execute(
+        "SELECT model, SUM(prompt_tokens), SUM(completion_tokens), SUM(cost_yuan), COUNT(*) "
+        "FROM llm_cost_log WHERE user_id = ? GROUP BY model ORDER BY SUM(cost_yuan) DESC",
+        (user_id,),
+    )
+    rows = await cursor.fetchall()
+    by_model = [
+        {
+            "model": r[0],
+            "prompt_tokens": int(r[1] or 0),
+            "completion_tokens": int(r[2] or 0),
+            "cost_yuan": round(float(r[3] or 0), 6),
+            "calls": int(r[4] or 0),
+        }
+        for r in rows
+    ]
+    cursor = await conn.execute(
+        "SELECT SUM(cost_yuan), COUNT(*) FROM llm_cost_log WHERE user_id = ?",
+        (user_id,),
+    )
+    total_row = await cursor.fetchone()
+    return {
+        "total_cost_yuan": round(float(total_row[0] or 0), 6) if total_row else 0.0,
+        "total_calls": int(total_row[1] or 0) if total_row else 0,
+        "by_model": by_model,
+    }

@@ -16,7 +16,7 @@ from app.schemas.conversation import (
     MessageCreate,
     MessageOut,
 )
-from app.services import llm, memory, quota, tracing
+from app.services import cost, llm, memory, model_router, quota, semantic_cache, tracing
 
 router = APIRouter()
 
@@ -204,6 +204,30 @@ async def add_message(
             if memory_text:
                 chat_history = [{"role": "system", "content": memory_text}] + history
 
+            # 2.5 模型路由：按查询复杂度选模型（便宜/强模型）
+            effective_model = await model_router.route_model(
+                current_user.username, conv["model"], payload.content
+            )
+
+            # 2.6 语义缓存：相似查询命中缓存则直接返回，跳过 LLM 调用
+            cached = await semantic_cache.lookup(
+                current_user.id, effective_model, payload.content
+            )
+            if cached is not None:
+                assistant_msg = await conversation_crud.add_message(
+                    db,
+                    conversation_id=conversation_id,
+                    obj_in={"role": "assistant", "content": cached},
+                )
+                yield _sse({"type": "delta", "content": cached})
+                yield _sse(
+                    {
+                        "type": "done",
+                        "message": MessageOut(**assistant_msg).model_dump(mode="json"),
+                    }
+                )
+                return
+
             # 3. 流式：思考过程 + 最终回答
             reasoning_parts: list[str] = []
             answer_parts: list[str] = []
@@ -218,12 +242,12 @@ async def add_message(
                 username=current_user.username,
                 user_id=current_user.id,
                 conversation_id=conversation_id,
-                model=conv["model"],
+                model=effective_model,
             )
             try:
                 async for kind, text in llm.chat_stream(
                     username=current_user.username,
-                    model=conv["model"],
+                    model=effective_model,
                     messages=chat_history,
                     reasoning_level=conv["reasoning_level"],
                 ):
@@ -245,16 +269,28 @@ async def add_message(
                     error,
                     trace_id=trace_id,
                     level="error",
-                    attributes={"conversation_id": conversation_id, "model": conv["model"]},
+                    attributes={"conversation_id": conversation_id, "model": effective_model},
                 )
                 yield _sse({"type": "error", "content": error})
             else:
                 llm_span.finish("ok")
-            # 3.5 上报用量
+            # 3.5 上报用量 + 成本账单
             if usage_prompt or usage_completion:
-                await quota.consume(current_user.username, conv["model"], usage_prompt, usage_completion)
-            # 4. 存储助手消息并回传
+                await quota.consume(current_user.username, effective_model, usage_prompt, usage_completion)
+                await cost.record(
+                    current_user.id,
+                    current_user.username,
+                    effective_model,
+                    usage_prompt,
+                    usage_completion,
+                )
+            # 3.6 语义缓存：回写本次回答（供后续相似查询命中）
             full_answer = "".join(answer_parts) or error or ""
+            if not error:
+                await semantic_cache.store(
+                    current_user.id, effective_model, payload.content, full_answer
+                )
+            # 4. 存储助手消息并回传
             full_reasoning = "".join(reasoning_parts)
             assistant_msg = await conversation_crud.add_message(
                 db,

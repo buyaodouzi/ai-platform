@@ -20,7 +20,7 @@ from app.crud import conversation as conversation_crud
 from app.models.user import User
 from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
-from app.services import memory, quota, tracing
+from app.services import cost, memory, model_router, quota, tracing
 from app.services.harness import agent as harness_agent
 
 router = APIRouter()
@@ -128,12 +128,17 @@ async def chat(
             if memory_text:
                 final_lc = [SystemMessage(content=memory_text)] + lc_messages
 
+            # 模型路由：按查询复杂度选模型（便宜/强模型）
+            effective_model = await model_router.route_model(
+                current_user.username, conv["model"], payload.content
+            )
+
             answer_parts: list[str] = []
             error: str | None = None
             seen_tools: set[str] = set()
             total_prompt = 0
             total_completion = 0
-            model_config = await quota.resolve_model(current_user.username, conv["model"]) or {}
+            model_config = await quota.resolve_model(current_user.username, effective_model) or {}
 
             # 埋点：llm span（覆盖整段 Agent 推理循环）
             llm_span = tracing.Span(
@@ -144,7 +149,7 @@ async def chat(
                 username=current_user.username,
                 user_id=current_user.id,
                 conversation_id=conversation_id,
-                model=conv["model"],
+                model=effective_model,
             )
             try:
                 async for chunk, _meta in harness_agent.stream(
@@ -197,15 +202,22 @@ async def chat(
                     error,
                     trace_id=trace_id,
                     level="error",
-                    attributes={"conversation_id": conversation_id, "model": conv["model"]},
+                    attributes={"conversation_id": conversation_id, "model": effective_model},
                 )
                 yield _sse({"type": "error", "content": error})
             else:
                 llm_span.finish("ok")
 
-            # 上报用量
+            # 上报用量 + 成本账单
             if total_prompt or total_completion:
-                await quota.consume(current_user.username, conv["model"], total_prompt, total_completion)
+                await quota.consume(current_user.username, effective_model, total_prompt, total_completion)
+                await cost.record(
+                    current_user.id,
+                    current_user.username,
+                    effective_model,
+                    total_prompt,
+                    total_completion,
+                )
 
             # 3. 落库助手消息
             full_answer = "".join(answer_parts) or error or ""
