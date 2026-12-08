@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     web_search_enabled: bool = True
     web_search_max_results: int = 5
 
+    # 语音（TTS/ASR，阿里云 DashScope 兼容模式；密钥复用 DASHSCOPE_API_KEY）
+    speech_tts_model: str = "qwen-tts"
+    speech_tts_voice: str = "Cherry"
+    speech_asr_model: str = "qwen-audio-asr"
+
     @property
     def database_url(self) -> str:
         return (

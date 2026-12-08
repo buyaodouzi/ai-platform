@@ -12,6 +12,7 @@ from app.api.v1.endpoints import (
     models,
     orchestration,
     skills,
+    speech,
     users,
     workspaces,
 )
@@ -36,3 +37,4 @@ api_router.include_router(
 api_router.include_router(skills.router, prefix="/skills", tags=["skills"])
 api_router.include_router(mcps.router, prefix="/mcps", tags=["mcps"])
 api_router.include_router(orchestration.router, tags=["orchestration"])
+api_router.include_router(speech.router, prefix="/speech", tags=["speech"])
