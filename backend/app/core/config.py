@@ -53,6 +53,15 @@ class Settings(BaseSettings):
     context_max_tokens: int = 16000
     context_max_messages: int = 50
 
+    # 长期记忆（滚动摘要）：消息数超过 trigger 时，把「最近窗口之外」的旧消息
+    # 压缩成记忆摘要，后续每轮作为 system 消息前置；recent_keep = 保留原文的最近条数。
+    memory_enabled: bool = True
+    memory_trigger_count: int = 40
+    memory_recent_keep: int = 20
+    # 语义召回（跨会话）：每轮把当前 query 向量化，从 Qdrant 召回该用户历史会话
+    # 的 top_k 条记忆摘要，作为额外 system 记忆注入（fail-open）。
+    memory_recall_top_k: int = 3
+
     # Embedding（阿里云 DashScope，OpenAI 兼容协议）
     dashscope_api_key: str = ""
     embedding_model: str = "text-embedding-v4"

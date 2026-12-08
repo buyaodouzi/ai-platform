@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at        REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
+
+CREATE TABLE IF NOT EXISTS conversation_memories (
+    conversation_id  INTEGER PRIMARY KEY,
+    summary          TEXT NOT NULL,
+    last_message_id  INTEGER NOT NULL,
+    updated_at       REAL NOT NULL
+);
 """
 
 # 审批草稿过期时间（秒）：超时视为失效并清理（TTL）
@@ -233,6 +240,7 @@ async def update_conversation(conversation_id: int, fields: dict) -> dict:
 async def delete_conversation(conversation_id: int) -> None:
     conn = _get_conn()
     await conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conversation_id,))
+    await conn.execute("DELETE FROM conversation_memories WHERE conversation_id = ?", (conversation_id,))
     await conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
     await conn.commit()
 
@@ -331,3 +339,48 @@ async def add_message(
     await _prune_messages(conn, conversation_id)
     await conn.commit()
     return _msg_dict((msg_id, conversation_id, role, content, reasoning_content, now))
+
+
+# ---------- 长期记忆（滚动摘要）----------
+
+async def get_memory(conversation_id: int) -> dict | None:
+    """读取会话的长期记忆摘要；不存在返回 None。"""
+    conn = _get_conn()
+    cursor = await conn.execute(
+        "SELECT conversation_id, summary, last_message_id, updated_at "
+        "FROM conversation_memories WHERE conversation_id = ?",
+        (conversation_id,),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "conversation_id": row[0],
+        "summary": row[1],
+        "last_message_id": row[2],
+        "updated_at": _to_dt(row[3]),
+    }
+
+
+async def upsert_memory(conversation_id: int, summary: str, last_message_id: int) -> dict:
+    """写入/覆盖会话的长期记忆摘要。"""
+    conn = _get_conn()
+    now = time.time()
+    await conn.execute(
+        "INSERT INTO conversation_memories (conversation_id, summary, last_message_id, updated_at) "
+        "VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(conversation_id) DO UPDATE SET "
+        "summary=excluded.summary, last_message_id=excluded.last_message_id, updated_at=excluded.updated_at",
+        (conversation_id, summary, last_message_id, now),
+    )
+    await conn.commit()
+    return await get_memory(conversation_id)
+
+
+async def delete_memory(conversation_id: int) -> None:
+    """删除会话的长期记忆（随会话删除）。"""
+    conn = _get_conn()
+    await conn.execute(
+        "DELETE FROM conversation_memories WHERE conversation_id = ?", (conversation_id,)
+    )
+    await conn.commit()

@@ -11,7 +11,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from langchain_core.messages import AIMessageChunk, ToolMessage
+from langchain_core.messages import AIMessageChunk, SystemMessage, ToolMessage
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -20,7 +20,7 @@ from app.crud import conversation as conversation_crud
 from app.models.user import User
 from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
-from app.services import quota, tracing
+from app.services import memory, quota, tracing
 from app.services.harness import agent as harness_agent
 
 router = APIRouter()
@@ -116,6 +116,18 @@ async def chat(
                 yield _sse({"type": "error", "content": "额度不足"})
                 return
 
+            # 长期记忆：滚动摘要 + 语义召回（作为 system 消息前置）
+            memory_text = await memory.memory_context(
+                conversation_id,
+                current_user.id,
+                current_user.username,
+                conv["model"],
+                payload.content,
+            )
+            final_lc = lc_messages
+            if memory_text:
+                final_lc = [SystemMessage(content=memory_text)] + lc_messages
+
             answer_parts: list[str] = []
             error: str | None = None
             seen_tools: set[str] = set()
@@ -136,7 +148,7 @@ async def chat(
             )
             try:
                 async for chunk, _meta in harness_agent.stream(
-                    lc_messages,
+                    final_lc,
                     model_config,
                     enabled_skill_ids,
                     enabled_mcp_ids,

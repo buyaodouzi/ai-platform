@@ -16,7 +16,7 @@ from app.schemas.conversation import (
     MessageCreate,
     MessageOut,
 )
-from app.services import llm, quota, tracing
+from app.services import llm, memory, quota, tracing
 
 router = APIRouter()
 
@@ -192,7 +192,19 @@ async def add_message(
             if not quota_info.get("allowed", True):
                 yield _sse({"type": "error", "content": "额度不足"})
                 return
-            # 2. 流式：思考过程 + 最终回答
+            # 2. 长期记忆：滚动摘要 + 语义召回（作为 system 前置）
+            memory_text = await memory.memory_context(
+                conversation_id,
+                current_user.id,
+                current_user.username,
+                conv["model"],
+                payload.content,
+            )
+            chat_history = history
+            if memory_text:
+                chat_history = [{"role": "system", "content": memory_text}] + history
+
+            # 3. 流式：思考过程 + 最终回答
             reasoning_parts: list[str] = []
             answer_parts: list[str] = []
             error: str | None = None
@@ -212,7 +224,7 @@ async def add_message(
                 async for kind, text in llm.chat_stream(
                     username=current_user.username,
                     model=conv["model"],
-                    messages=history,
+                    messages=chat_history,
                     reasoning_level=conv["reasoning_level"],
                 ):
                     if kind == "reasoning":
@@ -238,10 +250,10 @@ async def add_message(
                 yield _sse({"type": "error", "content": error})
             else:
                 llm_span.finish("ok")
-            # 2.5 上报用量
+            # 3.5 上报用量
             if usage_prompt or usage_completion:
                 await quota.consume(current_user.username, conv["model"], usage_prompt, usage_completion)
-            # 3. 存储助手消息并回传
+            # 4. 存储助手消息并回传
             full_answer = "".join(answer_parts) or error or ""
             full_reasoning = "".join(reasoning_parts)
             assistant_msg = await conversation_crud.add_message(
