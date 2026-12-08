@@ -20,7 +20,7 @@ from app.crud import conversation as conversation_crud
 from app.models.user import User
 from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
-from app.services import quota
+from app.services import quota, tracing
 from app.services.harness import agent as harness_agent
 
 router = APIRouter()
@@ -88,75 +88,127 @@ async def chat(
     ).scalars().all()
     enabled_mcp_ids = frozenset(um.mcp_id for um in enabled_mcp_rows)
 
+    # 埋点：根 span（请求级）
+    trace_id = tracing.new_trace_id()
+    root = tracing.Span(
+        trace_id,
+        "chat.agent",
+        kind="request",
+        username=current_user.username,
+        user_id=current_user.id,
+        conversation_id=conversation_id,
+        model=conv["model"],
+    )
+
     async def gen():
-        yield _sse(
-            {
-                "type": "user",
-                "message": MessageOut(**user_msg).model_dump(mode="json"),
-            }
-        )
-
-        # 额度校验
-        quota_info = await quota.check(current_user.username)
-        if not quota_info.get("allowed", True):
-            yield _sse({"type": "error", "content": "额度不足"})
-            return
-
-        answer_parts: list[str] = []
-        error: str | None = None
-        seen_tools: set[str] = set()
-        total_prompt = 0
-        total_completion = 0
-        model_config = await quota.resolve_model(current_user.username, conv["model"]) or {}
+        root_status = "ok"
         try:
-            async for chunk, _meta in harness_agent.stream(
-                lc_messages,
-                model_config,
-                enabled_skill_ids,
-                enabled_mcp_ids,
-                thread_id=str(conversation_id),
-            ):
-                if isinstance(chunk, AIMessageChunk):
-                    if chunk.content:
-                        answer_parts.append(chunk.content)
-                        yield _sse({"type": "delta", "content": chunk.content})
-                    for tc in chunk.tool_calls or []:
-                        name = _tool_call_name(tc)
-                        if name and name not in seen_tools:
-                            seen_tools.add(name)
-                            yield _sse({"type": "tool_call", "name": name})
-                    usage = getattr(chunk, "usage_metadata", None)
-                    if usage:
-                        total_prompt += usage.get("input_tokens", 0) or 0
-                        total_completion += usage.get("output_tokens", 0) or 0
-                elif isinstance(chunk, ToolMessage):
-                    yield _sse(
-                        {
-                            "type": "tool_result",
-                            "name": chunk.name,
-                            "output": chunk.content,
-                        }
-                    )
-        except Exception as exc:  # noqa: BLE001
-            error = f"Agent 调用失败：{exc}"
-            yield _sse({"type": "error", "content": error})
+            yield _sse(
+                {
+                    "type": "user",
+                    "message": MessageOut(**user_msg).model_dump(mode="json"),
+                }
+            )
 
-        # 上报用量
-        if total_prompt or total_completion:
-            await quota.consume(current_user.username, conv["model"], total_prompt, total_completion)
+            # 额度校验
+            quota_info = await quota.check(current_user.username)
+            if not quota_info.get("allowed", True):
+                yield _sse({"type": "error", "content": "额度不足"})
+                return
 
-        # 3. 落库助手消息
-        full_answer = "".join(answer_parts) or error or ""
-        assistant_msg = await conversation_crud.add_message(
-            db,
-            conversation_id=conversation_id,
-            obj_in={"role": "assistant", "content": full_answer},
-        )
-        yield _sse(
-            {
-                "type": "done",
-                "message": MessageOut(**assistant_msg).model_dump(mode="json"),
-            }
-        )
+            answer_parts: list[str] = []
+            error: str | None = None
+            seen_tools: set[str] = set()
+            total_prompt = 0
+            total_completion = 0
+            model_config = await quota.resolve_model(current_user.username, conv["model"]) or {}
+
+            # 埋点：llm span（覆盖整段 Agent 推理循环）
+            llm_span = tracing.Span(
+                trace_id,
+                "llm.call",
+                kind="llm",
+                parent_span_id=root.span_id,
+                username=current_user.username,
+                user_id=current_user.id,
+                conversation_id=conversation_id,
+                model=conv["model"],
+            )
+            try:
+                async for chunk, _meta in harness_agent.stream(
+                    lc_messages,
+                    model_config,
+                    enabled_skill_ids,
+                    enabled_mcp_ids,
+                    thread_id=str(conversation_id),
+                ):
+                    if isinstance(chunk, AIMessageChunk):
+                        if chunk.content:
+                            answer_parts.append(chunk.content)
+                            yield _sse({"type": "delta", "content": chunk.content})
+                        for tc in chunk.tool_calls or []:
+                            name = _tool_call_name(tc)
+                            if name and name not in seen_tools:
+                                seen_tools.add(name)
+                                yield _sse({"type": "tool_call", "name": name})
+                        usage = getattr(chunk, "usage_metadata", None)
+                        if usage:
+                            total_prompt += usage.get("input_tokens", 0) or 0
+                            total_completion += usage.get("output_tokens", 0) or 0
+                            llm_span.set_tokens(total_prompt, total_completion)
+                    elif isinstance(chunk, ToolMessage):
+                        # 埋点：工具 span（一次工具调用结果；耗时在端点层不可测，记为 0）
+                        tool_span = tracing.Span(
+                            trace_id,
+                            f"tool.{chunk.name}",
+                            kind="tool",
+                            parent_span_id=llm_span.span_id,
+                            username=current_user.username,
+                            user_id=current_user.id,
+                            conversation_id=conversation_id,
+                            model=conv["model"],
+                        )
+                        tool_span.set_attributes({"output": (chunk.content or "")[:500]})
+                        tool_span.finish("ok")
+                        yield _sse(
+                            {
+                                "type": "tool_result",
+                                "name": chunk.name,
+                                "output": chunk.content,
+                            }
+                        )
+            except Exception as exc:  # noqa: BLE001
+                error = f"Agent 调用失败：{exc}"
+                llm_span.finish("error")
+                root_status = "error"
+                tracing.record_log(
+                    error,
+                    trace_id=trace_id,
+                    level="error",
+                    attributes={"conversation_id": conversation_id, "model": conv["model"]},
+                )
+                yield _sse({"type": "error", "content": error})
+            else:
+                llm_span.finish("ok")
+
+            # 上报用量
+            if total_prompt or total_completion:
+                await quota.consume(current_user.username, conv["model"], total_prompt, total_completion)
+
+            # 3. 落库助手消息
+            full_answer = "".join(answer_parts) or error or ""
+            assistant_msg = await conversation_crud.add_message(
+                db,
+                conversation_id=conversation_id,
+                obj_in={"role": "assistant", "content": full_answer},
+            )
+            yield _sse(
+                {
+                    "type": "done",
+                    "message": MessageOut(**assistant_msg).model_dump(mode="json"),
+                }
+            )
+        finally:
+            root.finish(root_status)
 
     return StreamingResponse(gen(), media_type="text/event-stream")

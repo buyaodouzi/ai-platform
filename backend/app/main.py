@@ -5,19 +5,21 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.services import sqlite_store
+from app.services import sqlite_store, tracing
 from app.services.harness.graph import close_checkpointer, init_checkpointer
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 启动钩子：初始化 LangGraph checkpoint + 应用级 SQLite store
+    # 启动钩子：初始化 LangGraph checkpoint + 应用级 SQLite store + 监控埋点上报
     await init_checkpointer()
     await sqlite_store.init()
+    tracing.start_flusher()
     yield
-    # 关闭钩子：释放连接
+    # 关闭钩子：释放连接 + 停止埋点上报
     await close_checkpointer()
     await sqlite_store.close()
+    await tracing.stop_flusher()
 
 
 app = FastAPI(
