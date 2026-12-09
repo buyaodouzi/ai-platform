@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -106,6 +107,17 @@ class Settings(BaseSettings):
             f"mysql+aiomysql://{self.db_user}:{self.db_password}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}?charset=utf8mb4"
         )
+
+    @model_validator(mode="after")
+    def _validate_prod_secrets(self) -> "Settings":
+        """生产环境（debug=false）强制校验 SECRET_KEY 非默认值，防止弱密钥上线。"""
+        if self.debug:
+            return self
+        if self.secret_key in {"", "change-me-in-production"}:
+            raise ValueError(
+                "生产环境（debug=false）禁止使用默认 SECRET_KEY，请设置环境变量 SECRET_KEY"
+            )
+        return self
 
 
 @lru_cache
