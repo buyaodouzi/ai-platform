@@ -53,6 +53,14 @@
           <!-- 最终回答 -->
           <div class="bubble-content">{{ m.content }}</div>
 
+          <!-- 用户上传的图片 -->
+          <img
+            v-if="m.role === 'user' && m.image_base64"
+            :src="m.image_base64"
+            class="message-image"
+            alt="上传图片"
+          />
+
           <!-- 用时 -->
           <div v-if="m.elapsed_ms" class="elapsed">
             用时 {{ formatElapsed(m.elapsed_ms) }}
@@ -70,6 +78,13 @@
 
     <!-- 下：输入框（含工具栏） -->
     <div class="input-box">
+      <input
+        ref="fileInput"
+        type="file"
+        accept="image/*"
+        class="hidden-input"
+        @change="onFileChange"
+      />
       <el-input
         v-model="draft"
         class="input-textarea"
@@ -79,12 +94,31 @@
         placeholder="输入消息，Enter 发送，Shift+Enter 换行"
         @keydown.enter.exact.prevent="onSend"
       />
+      <div v-if="imageDataUrl" class="image-preview">
+        <img :src="imageDataUrl" alt="待发送图片" />
+        <el-icon class="image-remove" @click="clearImage"><Close /></el-icon>
+      </div>
       <div class="input-toolbar">
         <div class="toolbar-left">
-          <!-- 添加图标（功能暂定） -->
-          <el-tooltip content="添加（暂未开放）" placement="top">
+          <!-- 上传图片 -->
+          <el-tooltip content="上传图片" placement="top">
             <el-button class="tool-btn" text @click="onAdd">
               <el-icon><Plus /></el-icon>
+            </el-button>
+          </el-tooltip>
+
+          <!-- 语音输入 -->
+          <el-tooltip
+            :content="recording ? '停止录音' : '语音输入'"
+            placement="top"
+          >
+            <el-button
+              class="tool-btn"
+              :class="{ 'is-recording': recording }"
+              text
+              @click="onToggleVoice"
+            >
+              <el-icon><Close v-if="recording" /><Microphone v-else /></el-icon>
             </el-button>
           </el-tooltip>
 
@@ -153,12 +187,15 @@ import { ElMessage } from 'element-plus'
 import {
   ArrowDown,
   ArrowUp,
+  Close,
+  Microphone,
   Plus,
   Promotion,
 } from '@element-plus/icons-vue'
 
 import { listModels } from '@/api/models'
 import { updateConversation } from '@/api/conversations'
+import { voiceInteract } from '@/api/speech'
 import { useConversationStore } from '@/stores/conversation'
 import { REASONING_LEVELS } from '@/types'
 
@@ -166,6 +203,15 @@ const store = useConversationStore()
 
 const draft = ref('')
 const sending = ref(false)
+
+// 图片：data URL（前端回显 + 发送时剥离前缀）
+const imageDataUrl = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
+
+// 语音：MediaRecorder 状态
+const recording = ref(false)
+const mediaRecorder = ref<MediaRecorder | null>(null)
+const audioChunks = ref<Blob[]>([])
 
 const currentTitle = computed(() => store.current?.title || '新对话')
 const currentWorkspaceName = computed(
@@ -215,7 +261,96 @@ function formatElapsed(ms: number) {
 }
 
 function onAdd() {
-  ElMessage.info('添加功能暂未开放')
+  fileInput.value?.click()
+}
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    ElMessage.warning('请选择图片文件')
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    imageDataUrl.value = (reader.result as string) ?? ''
+  }
+  reader.readAsDataURL(file)
+  // 允许重复选择同一文件
+  input.value = ''
+}
+
+function clearImage() {
+  imageDataUrl.value = ''
+}
+
+async function onToggleVoice() {
+  if (recording.value) {
+    stopRecording()
+  } else {
+    await startRecording()
+  }
+}
+
+async function startRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    ElMessage.error('当前浏览器不支持录音')
+    return
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+      ? 'audio/webm;codecs=opus'
+      : MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : ''
+    const rec = mime
+      ? new MediaRecorder(stream, { mimeType: mime })
+      : new MediaRecorder(stream)
+    audioChunks.value = []
+    rec.ondataavailable = (ev) => {
+      if (ev.data.size > 0) audioChunks.value.push(ev.data)
+    }
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop())
+      recording.value = false
+      const blob = new Blob(audioChunks.value, {
+        type: rec.mimeType || 'audio/webm',
+      })
+      audioChunks.value = []
+      if (blob.size === 0) return
+      await submitVoice(blob, rec.mimeType)
+    }
+    mediaRecorder.value = rec
+    rec.start()
+    recording.value = true
+  } catch {
+    ElMessage.error('无法访问麦克风，请检查浏览器权限')
+  }
+}
+
+function stopRecording() {
+  mediaRecorder.value?.stop()
+}
+
+async function submitVoice(blob: Blob, mime: string) {
+  const ext = mime.includes('mp4') ? 'mp4' : 'webm'
+  try {
+    const res = await voiceInteract(blob, `recording.${ext}`)
+    if (res.transcript) {
+      draft.value = res.transcript
+    }
+    if (res.audio_base64) {
+      const audio = new Audio(`data:audio/mpeg;base64,${res.audio_base64}`)
+      audio.play().catch(() => {})
+    }
+    if (!res.reply && res.transcript) {
+      ElMessage.warning('已识别语音，但生成回复失败，请重试')
+    }
+  } catch {
+    // 后端 503 等错误已由 http 拦截器统一提示
+  }
 }
 
 async function onModelChange(val: string) {
@@ -235,11 +370,12 @@ async function onReasoningChange(val: string) {
 }
 
 async function onSend() {
-  if (!draft.value.trim()) return
+  if (!draft.value.trim() && !imageDataUrl.value) return
   sending.value = true
   try {
-    await store.send(draft.value.trim())
+    await store.send(draft.value.trim(), imageDataUrl.value || null)
     draft.value = ''
+    imageDataUrl.value = ''
   } finally {
     sending.value = false
   }
@@ -331,6 +467,13 @@ onMounted(async () => {
 }
 .bubble-content {
   white-space: pre-wrap;
+}
+.message-image {
+  display: block;
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 6px;
+  margin-top: 6px;
 }
 
 /* 工具调用 */
@@ -464,6 +607,35 @@ onMounted(async () => {
 .tool-btn {
   padding: 4px;
   font-size: 18px;
+}
+.tool-btn.is-recording {
+  color: var(--el-color-danger);
+}
+.hidden-input {
+  display: none;
+}
+.image-preview {
+  position: relative;
+  display: inline-block;
+  margin-top: 6px;
+}
+.image-preview img {
+  display: block;
+  max-width: 160px;
+  max-height: 120px;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color);
+}
+.image-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  background: var(--el-color-danger);
+  color: #fff;
+  border-radius: 50%;
+  padding: 2px;
+  font-size: 12px;
+  cursor: pointer;
 }
 .workspace-display {
   font-size: 13px;

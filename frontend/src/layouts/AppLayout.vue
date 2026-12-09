@@ -70,6 +70,7 @@
 import { type Component, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Coin,
   Collection,
   Connection,
   Expand,
@@ -108,6 +109,7 @@ const menuItems: MenuItem[] = [
   { label: 'MCP', path: '/mcp', icon: Connection },
   { label: 'RAG', path: '/rag', icon: Collection },
   { label: '自动化任务', path: '/automation', icon: Timer },
+  { label: '成本账单', path: '/cost', icon: Coin },
   { label: '设置', path: '/settings', icon: Setting },
 ]
 

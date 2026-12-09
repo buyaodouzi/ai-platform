@@ -122,10 +122,11 @@ export function streamMessage(
   id: number,
   content: string,
   onEvent: (event: StreamEvent) => void,
+  imageBase64?: string | null,
 ) {
   return streamSse(
     `/conversations/${id}/messages`,
-    { role: 'user', content },
+    { role: 'user', content, image_base64: imageBase64 ?? null },
     onEvent,
   )
 }
@@ -134,8 +135,13 @@ export function streamChat(
   id: number,
   content: string,
   onEvent: (event: StreamEvent) => void,
+  imageBase64?: string | null,
 ) {
-  return streamSse(`/conversations/${id}/chat`, { content }, onEvent)
+  return streamSse(
+    `/conversations/${id}/chat`,
+    { content, image_base64: imageBase64 ?? null },
+    onEvent,
+  )
 }
 
 export function streamOrchestrate(

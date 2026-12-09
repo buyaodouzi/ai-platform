@@ -104,6 +104,8 @@ export interface Message {
   reasoning_content?: string | null
   elapsed_ms?: number
   tool_calls?: ToolCall[]
+  /** 乐观添加的用户消息存完整 data URL（用于前端回显）；后端契约是裸 base64，发送时由 store 剥离前缀 */
+  image_base64?: string | null
   created_at: string
 }
 

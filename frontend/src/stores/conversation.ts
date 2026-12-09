@@ -123,10 +123,13 @@ export const useConversationStore = defineStore('conversation', () => {
     return conv
   }
 
-  async function send(content: string) {
+  async function send(content: string, imageDataUrl?: string | null) {
     if (!current.value) return
     const convId = current.value.id
     const startTime = Date.now()
+
+    // data URL → 裸 base64（后端契约），同时保留 data URL 供前端回显
+    const imageRaw = imageDataUrl ? (imageDataUrl.split(',')[1] ?? null) : null
 
     // 乐观添加用户消息
     messages.value.push({
@@ -134,6 +137,7 @@ export const useConversationStore = defineStore('conversation', () => {
       conversation_id: convId,
       role: 'user',
       content,
+      image_base64: imageDataUrl ?? null,
       created_at: '',
     })
 
@@ -185,8 +189,7 @@ export const useConversationStore = defineStore('conversation', () => {
       if (event.type === 'reasoning') {
         messages.value[assistantIdx].reasoning_content =
           (messages.value[assistantIdx].reasoning_content ?? '') +
-          (event.content ?? '')
-      } else if (event.type === 'delta') {
+          (event.content ?? '')      } else if (event.type === 'delta') {
         messages.value[assistantIdx].content += event.content ?? ''
       } else if (event.type === 'tool_call') {
         const msg = messages.value[assistantIdx]
@@ -216,7 +219,7 @@ export const useConversationStore = defineStore('conversation', () => {
         messages.value[assistantIdx].content = event.content ?? '模型调用失败'
         messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
       }
-    })
+    }, imageRaw)
   }
 
   async function approve(reject = false) {

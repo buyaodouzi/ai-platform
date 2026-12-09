@@ -58,6 +58,12 @@ const router = createRouter({
           meta: { title: '自动化任务' },
         },
         {
+          path: 'cost',
+          name: 'cost',
+          component: () => import('@/views/CostView.vue'),
+          meta: { title: '成本账单' },
+        },
+        {
           path: 'settings',
           name: 'settings',
           component: () => import('@/views/SettingsView.vue'),
