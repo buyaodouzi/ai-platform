@@ -20,7 +20,7 @@ from app.crud import conversation as conversation_crud
 from app.models.user import User
 from app.models.user_config import UserMcp, UserSkill
 from app.schemas.conversation import MessageOut
-from app.services import cost, memory, model_router, quota, tracing
+from app.services import cost, memory, model_router, quota, tracing, vision
 from app.services.harness import agent as harness_agent
 
 router = APIRouter()
@@ -28,6 +28,8 @@ router = APIRouter()
 
 class ChatRequest(BaseModel):
     content: str
+    # 可选：base64 图片（data URL 或原始 base64），视觉模型理解后注入对话上下文
+    image_base64: str | None = None
 
 
 def _sse(obj: dict) -> str:
@@ -52,11 +54,14 @@ async def chat(
     if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
 
+    # 多模态：图片先经视觉模型理解成文字，再进入对话（无图/失败时原样返回文本）
+    effective_content = await vision.build_user_content(payload.content, payload.image_base64)
+
     # 1. 落库用户消息
     user_msg = await conversation_crud.add_message(
         db,
         conversation_id=conversation_id,
-        obj_in={"role": "user", "content": payload.content},
+        obj_in={"role": "user", "content": effective_content},
     )
 
     # 2. 取完整历史并转 LangChain 消息（历史唯一来源是本地 SQLite）
@@ -122,7 +127,7 @@ async def chat(
                 current_user.id,
                 current_user.username,
                 conv["model"],
-                payload.content,
+                effective_content,
             )
             final_lc = lc_messages
             if memory_text:
@@ -130,7 +135,7 @@ async def chat(
 
             # 模型路由：按查询复杂度选模型（便宜/强模型）
             effective_model = await model_router.route_model(
-                current_user.username, conv["model"], payload.content
+                current_user.username, conv["model"], effective_content
             )
 
             answer_parts: list[str] = []

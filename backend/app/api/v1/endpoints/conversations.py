@@ -16,7 +16,7 @@ from app.schemas.conversation import (
     MessageCreate,
     MessageOut,
 )
-from app.services import cost, llm, memory, model_router, quota, semantic_cache, tracing
+from app.services import cost, llm, memory, model_router, quota, semantic_cache, tracing, vision
 
 router = APIRouter()
 
@@ -154,11 +154,14 @@ async def add_message(
     if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
 
+    # 多模态：图片先经视觉模型理解成文字，再进入对话（无图/失败时原样返回文本）
+    effective_content = await vision.build_user_content(payload.content, payload.image_base64)
+
     # 存储用户消息
     user_msg = await conversation_crud.add_message(
         db,
         conversation_id=conversation_id,
-        obj_in={"role": "user", "content": payload.content},
+        obj_in={"role": "user", "content": effective_content},
     )
 
     # 取完整历史（本地 SQLite）
@@ -198,7 +201,7 @@ async def add_message(
                 current_user.id,
                 current_user.username,
                 conv["model"],
-                payload.content,
+                effective_content,
             )
             chat_history = history
             if memory_text:
@@ -206,12 +209,12 @@ async def add_message(
 
             # 2.5 模型路由：按查询复杂度选模型（便宜/强模型）
             effective_model = await model_router.route_model(
-                current_user.username, conv["model"], payload.content
+                current_user.username, conv["model"], effective_content
             )
 
             # 2.6 语义缓存：相似查询命中缓存则直接返回，跳过 LLM 调用
             cached = await semantic_cache.lookup(
-                current_user.id, effective_model, payload.content
+                current_user.id, effective_model, effective_content
             )
             if cached is not None:
                 assistant_msg = await conversation_crud.add_message(
@@ -288,7 +291,7 @@ async def add_message(
             full_answer = "".join(answer_parts) or error or ""
             if not error:
                 await semantic_cache.store(
-                    current_user.id, effective_model, payload.content, full_answer
+                    current_user.id, effective_model, effective_content, full_answer
                 )
             # 4. 存储助手消息并回传
             full_reasoning = "".join(reasoning_parts)

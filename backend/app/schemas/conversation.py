@@ -15,7 +15,8 @@ class MessageBase(BaseModel):
 
 
 class MessageCreate(MessageBase):
-    pass
+    # 可选：base64 图片（data URL 或原始 base64），视觉模型理解后注入对话上下文
+    image_base64: str | None = None
 
 
 class MessageOut(MessageBase):

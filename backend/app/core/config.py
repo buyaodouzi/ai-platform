@@ -97,6 +97,9 @@ class Settings(BaseSettings):
     speech_tts_voice: str = "Cherry"
     speech_asr_model: str = "qwen-audio-asr"
 
+    # 多模态视觉理解（图片转文字描述，阿里云 DashScope 兼容模式；密钥复用 DASHSCOPE_API_KEY）
+    vision_model: str = "qwen-vl-plus"
+
     @property
     def database_url(self) -> str:
         return (
