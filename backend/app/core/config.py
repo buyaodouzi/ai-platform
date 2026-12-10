@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     web_search_enabled: bool = True
     web_search_max_results: int = 5
 
+    # 内部知识库检索（Agent 工具 kb_retrieve；调管理后台 /retrieve 接口）
+    kb_retrieve_enabled: bool = True
+    kb_retrieve_top_k: int = 5
+
     # 语音（TTS/ASR，阿里云 DashScope 兼容模式；密钥复用 DASHSCOPE_API_KEY）
     speech_tts_model: str = "qwen-tts"
     speech_tts_voice: str = "Cherry"

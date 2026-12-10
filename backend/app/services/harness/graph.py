@@ -22,6 +22,7 @@ from langgraph.prebuilt import ToolNode, tools_condition
 
 from app.core.config import settings
 from app.services.harness.context import trim_langchain_messages
+from app.services.harness.kb_retrieve import kb_retrieve_tools
 from app.services.harness.mcp_tools import build_mcp_tools
 from app.services.harness.tools import build_builtin_tools, build_skill_tools
 from app.services.harness.web_search import web_search_tools
@@ -93,6 +94,7 @@ def _active_tools(
     tools.extend(build_skill_tools(enabled_skill_ids))
     tools.extend(build_mcp_tools(enabled_mcp_ids))
     tools.extend(web_search_tools())
+    tools.extend(kb_retrieve_tools())
     return tools
 
 
