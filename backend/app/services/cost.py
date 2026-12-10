@@ -67,3 +67,11 @@ async def summary(user_id: int) -> dict:
         return await sqlite_store.cost_summary(user_id)
     except Exception:  # noqa: BLE001
         return {"total_cost_yuan": 0.0, "total_calls": 0, "by_model": []}
+
+
+async def trend(user_id: int, days: int = 14) -> list[dict]:
+    """查询某用户按天聚合的成本趋势（最近 days 天）。"""
+    try:
+        return await sqlite_store.cost_trend(user_id, days)
+    except Exception:  # noqa: BLE001
+        return []

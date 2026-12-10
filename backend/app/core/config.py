@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     # 语义召回（跨会话）：每轮把当前 query 向量化，从 Qdrant 召回该用户历史会话
     # 的 top_k 条记忆摘要，作为额外 system 记忆注入（fail-open）。
     memory_recall_top_k: int = 3
+    # 遗忘机制：记忆过期/容量淘汰（0 表示禁用对应机制）
+    memory_ttl_days: int = 0
+    memory_max_per_user: int = 0
 
     # Embedding（阿里云 DashScope，OpenAI 兼容协议）
     dashscope_api_key: str = ""

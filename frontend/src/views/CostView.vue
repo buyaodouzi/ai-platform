@@ -40,6 +40,18 @@
           </el-table-column>
         </el-table>
       </el-card>
+
+      <el-card class="trend-card">
+        <div class="trend-title">成本趋势（近 14 天）</div>
+        <div v-if="trend.length" class="bar-chart">
+          <div v-for="t in trend" :key="t.date" class="bar-col">
+            <div class="bar-value">¥{{ t.cost_yuan.toFixed(4) }}</div>
+            <div class="bar" :style="{ height: barHeight(t) }" :title="`${t.date} · ${t.calls} 次调用`"></div>
+            <div class="bar-date">{{ t.date.slice(5) }}</div>
+          </div>
+        </div>
+        <el-empty v-else description="暂无成本记录" :image-size="60" />
+      </el-card>
     </template>
   </div>
 </template>
@@ -47,18 +59,25 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 
-import { getCostSummary, type CostSummary } from '@/api/cost'
+import { getCostSummary, getCostTrend, type CostSummary, type CostTrendItem } from '@/api/cost'
 
 const loading = ref(false)
 const summary = ref<CostSummary | null>(null)
+const trend = ref<CostTrendItem[]>([])
 
 async function load() {
   loading.value = true
   try {
     summary.value = await getCostSummary()
+    trend.value = await getCostTrend(14)
   } finally {
     loading.value = false
   }
+}
+
+function barHeight(t: CostTrendItem) {
+  const max = Math.max(...trend.value.map((x) => x.cost_yuan), 1e-6)
+  return `${Math.max(2, Math.round((t.cost_yuan / max) * 120))}px`
 }
 
 onMounted(load)
@@ -100,5 +119,50 @@ onMounted(load)
 .cost-yuan {
   color: var(--el-color-warning);
   font-weight: 600;
+}
+.trend-card {
+  margin-top: 16px;
+}
+.trend-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 16px;
+}
+.bar-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 180px;
+  padding: 0 4px;
+}
+.bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  min-width: 0;
+}
+.bar {
+  width: 100%;
+  max-width: 28px;
+  background: linear-gradient(180deg, var(--el-color-primary), var(--el-color-primary-light-5));
+  border-radius: 3px 3px 0 0;
+  transition: height 0.2s;
+}
+.bar-value {
+  font-size: 10px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  transform: rotate(-40deg);
+  margin-bottom: 4px;
+  transform-origin: center;
+}
+.bar-date {
+  font-size: 10px;
+  color: var(--el-text-color-secondary);
+  margin-top: 6px;
+  white-space: nowrap;
 }
 </style>

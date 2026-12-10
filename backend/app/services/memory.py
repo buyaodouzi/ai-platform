@@ -14,6 +14,8 @@
 """
 from __future__ import annotations
 
+import time
+
 from app.core.config import settings
 from app.services import sqlite_store
 
@@ -99,12 +101,84 @@ async def store_memory_vector(user_id: int, conversation_id: int, summary: str) 
                         "user_id": user_id,
                         "conversation_id": conversation_id,
                         "summary": summary,
+                        "updated_at": time.time(),
                     },
                 )
             ],
         )
     except Exception:  # noqa: BLE001
+        pass
+    # 写入后懒触发遗忘机制（TTL 过期 + 容量淘汰，fail-open）
+    await _evict_memories(user_id)
+
+
+async def _evict_memories(user_id: int) -> None:
+    """遗忘机制：TTL 过期 + 每用户容量淘汰，懒触发（fail-open）。
+
+    - TTL：超过 memory_ttl_days 天未更新的记忆点删除（Qdrant Range 过滤 + SQLite 联表）；
+    - 容量：每用户最多保留 memory_max_per_user 条记忆，超出按 updated_at 删最旧。
+
+    0 表示禁用对应机制；任一环节异常静默跳过，不影响对话主流程。
+    """
+    ttl = settings.memory_ttl_days
+    cap = settings.memory_max_per_user
+    if not settings.memory_enabled or (not ttl and not cap):
         return
+
+    # 1. Qdrant 侧（payload 有 user_id + updated_at）
+    try:
+        if _ensure_collection():
+            from qdrant_client.models import (
+                FieldCondition,
+                Filter,
+                FilterSelector,
+                MatchValue,
+                Range,
+            )
+
+            client = _qdrant_client()
+            if ttl:
+                cutoff = time.time() - ttl * 86400
+                client.delete(
+                    collection_name=_MEMORY_COLLECTION,
+                    points_selector=FilterSelector(
+                        filter=Filter(
+                            must=[
+                                FieldCondition(key="user_id", match=MatchValue(value=user_id)),
+                                FieldCondition(key="updated_at", range=Range(lt=cutoff)),
+                            ]
+                        )
+                    ),
+                )
+            if cap:
+                points, _ = client.scroll(
+                    collection_name=_MEMORY_COLLECTION,
+                    scroll_filter=Filter(
+                        must=[FieldCondition(key="user_id", match=MatchValue(value=user_id))]
+                    ),
+                    with_payload=True,
+                    with_vectors=False,
+                    limit=1000,
+                )
+                if len(points) > cap:
+                    points.sort(
+                        key=lambda p: (p.payload or {}).get("updated_at", 0),
+                        reverse=True,
+                    )
+                    stale_ids = [p.id for p in points[cap:]]
+                    if stale_ids:
+                        client.delete(
+                            collection_name=_MEMORY_COLLECTION,
+                            points_selector=stale_ids,
+                        )
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 2. SQLite 侧（conversation_memories 联表 conversations 拿 user_id）
+    try:
+        await sqlite_store.evict_memories(user_id, ttl_days=ttl, max_count=cap)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def recall_memories(

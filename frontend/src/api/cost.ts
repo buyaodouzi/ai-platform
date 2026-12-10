@@ -14,6 +14,20 @@ export interface CostSummary {
   by_model: CostByModel[]
 }
 
+export interface CostTrendItem {
+  date: string
+  cost_yuan: number
+  calls: number
+  prompt_tokens: number
+  completion_tokens: number
+}
+
 export function getCostSummary() {
   return http.get<CostSummary>('/cost/summary').then((r) => r.data)
+}
+
+export function getCostTrend(days = 14) {
+  return http
+    .get<CostTrendItem[]>('/cost/trend', { params: { days } })
+    .then((r) => r.data)
 }

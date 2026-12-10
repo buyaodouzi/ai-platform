@@ -38,7 +38,7 @@ def _search(query: str, max_results: int) -> str:
     if abstract:
         title = data.get("Heading") or query
         url = data.get("AbstractURL") or ""
-        results.append(f"1. {title}\n   {abstract}\n   来源：{url}".strip())
+        results.append(f"[1] {title}\n{abstract}\n来源: {url}".strip())
 
     idx = len(results) + 1
     for topic in data.get("RelatedTopics", []) or []:
@@ -46,7 +46,7 @@ def _search(query: str, max_results: int) -> str:
             text = (topic.get("Text") or "").strip()
             url = topic.get("FirstURL") or ""
             if text:
-                results.append(f"{idx}. {text}\n   来源：{url}".strip())
+                results.append(f"[{idx}] {text}\n来源: {url}".strip())
                 idx += 1
             if len(results) >= max_results:
                 break
@@ -67,7 +67,8 @@ def build_web_search_tool() -> StructuredTool:
         name="web_search",
         description=(
             "联网搜索工具：当需要获取实时信息、最新资讯、或知识库之外的事实时使用。"
-            "输入一个搜索关键词或问题，返回标题、摘要与来源链接。"
+            "输入一个搜索关键词或问题，返回带 [编号] 的标题、摘要与来源链接。"
+            "回答时请用 [编号](来源链接) 的形式标注引用来源，便于用户核对与溯源。"
         ),
         args_schema=WebSearchArgs,
     )

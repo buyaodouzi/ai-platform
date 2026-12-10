@@ -398,6 +398,44 @@ async def delete_memory(conversation_id: int) -> None:
     await conn.commit()
 
 
+async def evict_memories(user_id: int, ttl_days: int = 0, max_count: int = 0) -> list[int]:
+    """遗忘机制：删除该用户 TTL 过期 / 超容量的记忆，返回被删除的 conversation_id 列表。
+
+    记忆行只存 conversation_id，用户归属经 conversations 表联表得到。
+    ttl_days / max_count 传 0 表示禁用对应机制。
+    """
+    conn = _get_conn()
+    cursor = await conn.execute(
+        "SELECT m.conversation_id, m.updated_at FROM conversation_memories m "
+        "JOIN conversations c ON c.id = m.conversation_id "
+        "WHERE c.user_id = ? ORDER BY m.updated_at DESC",
+        (user_id,),
+    )
+    rows = await cursor.fetchall()
+    if not rows:
+        return []
+
+    stale_ids: list[int] = []
+    if ttl_days:
+        cutoff = time.time() - ttl_days * 86400
+        for cid, ts in rows:
+            if ts < cutoff:
+                stale_ids.append(cid)
+    if max_count and len(rows) > max_count:
+        # rows 已按 updated_at DESC 排序，保留前 max_count，删除剩余旧记忆
+        for cid, _ in rows[max_count:]:
+            if cid not in stale_ids:
+                stale_ids.append(cid)
+
+    for cid in stale_ids:
+        await conn.execute(
+            "DELETE FROM conversation_memories WHERE conversation_id = ?", (cid,)
+        )
+    if stale_ids:
+        await conn.commit()
+    return stale_ids
+
+
 # ---------- 成本账单（LLM 调用成本） ----------
 
 async def record_cost(
@@ -448,3 +486,27 @@ async def cost_summary(user_id: int) -> dict:
         "total_calls": int(total_row[1] or 0) if total_row else 0,
         "by_model": by_model,
     }
+
+
+async def cost_trend(user_id: int, days: int = 14) -> list[dict]:
+    """按天聚合某用户成本（最近 days 天），返回 [{date, cost_yuan, calls, prompt_tokens, completion_tokens}]。"""
+    conn = _get_conn()
+    cutoff = time.time() - days * 86400
+    cursor = await conn.execute(
+        "SELECT date(created_at, 'unixepoch', 'localtime') AS d, "
+        "SUM(cost_yuan), COUNT(*), SUM(prompt_tokens), SUM(completion_tokens) "
+        "FROM llm_cost_log WHERE user_id = ? AND created_at >= ? "
+        "GROUP BY d ORDER BY d",
+        (user_id, cutoff),
+    )
+    rows = await cursor.fetchall()
+    return [
+        {
+            "date": r[0],
+            "cost_yuan": round(float(r[1] or 0), 6),
+            "calls": int(r[2] or 0),
+            "prompt_tokens": int(r[3] or 0),
+            "completion_tokens": int(r[4] or 0),
+        }
+        for r in rows
+    ]
