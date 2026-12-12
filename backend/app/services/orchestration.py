@@ -130,6 +130,7 @@ async def _run_member(username: str, member: dict, instruction: str) -> tuple[st
     tool_ids = frozenset(agent.get("tool_ids") or [])
     skill_ids = frozenset(agent.get("skill_ids") or [])
     mcp_ids = frozenset(agent.get("mcp_ids") or [])
+    kb_ids = frozenset(agent.get("kb_ids") or [])
     msgs = [
         SystemMessage(content=agent.get("system_prompt") or ""),
         HumanMessage(content=instruction),
@@ -137,7 +138,7 @@ async def _run_member(username: str, member: dict, instruction: str) -> tuple[st
     last_error: Exception | None = None
     for _ in range(MEMBER_MAX_RETRIES + 1):
         try:
-            text, usage = await harness_agent.run_with_usage(msgs, cfg, skill_ids, mcp_ids, tool_ids)
+            text, usage = await harness_agent.run_with_usage(msgs, cfg, skill_ids, mcp_ids, tool_ids, kb_ids=kb_ids)
             return text, usage, model, False
         except Exception as exc:  # noqa: BLE001
             last_error = exc

@@ -85,16 +85,18 @@ def _active_tools(
     tool_ids: frozenset[int] | None = None,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
+    kb_ids: frozenset[int] | None = None,
 ) -> list:
     """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具 + 联网搜索工具。
 
     tool_ids 非空时内置工具按指定 id 精确过滤（成员/Agent 按 tool_ids 绑定工具）。
+    kb_ids 非空时 kb_retrieve 只检索绑定的知识库（Agent 级知识库绑定）。
     """
     tools: list = build_builtin_tools(tool_ids)
     tools.extend(build_skill_tools(enabled_skill_ids))
     tools.extend(build_mcp_tools(enabled_mcp_ids))
     tools.extend(web_search_tools())
-    tools.extend(kb_retrieve_tools())
+    tools.extend(kb_retrieve_tools(kb_ids))
     return tools
 
 
@@ -103,8 +105,9 @@ def build_agent(
     tool_ids: frozenset[int] | None = None,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
+    kb_ids: frozenset[int] | None = None,
 ):
-    tools = _active_tools(tool_ids, enabled_skill_ids, enabled_mcp_ids)
+    tools = _active_tools(tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
     llm = _build_llm(model_config).bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
@@ -134,13 +137,14 @@ def get_agent_graph(
     tool_ids: frozenset[int] | None = None,
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
+    kb_ids: frozenset[int] | None = None,
 ):
     """获取 agent 图；超过 TTL 后按需重建，从而热加载最新工具集与已发布 skill/mcp。"""
-    key = (model_config.get("model"), tool_ids, enabled_skill_ids, enabled_mcp_ids)
+    key = (model_config.get("model"), tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
     now = time.time()
     with _graph_lock:
         entry = _graph_cache.get(key)
         if entry is None or (now - entry[0]) > GRAPH_TTL:
-            entry = (now, build_agent(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids))
+            entry = (now, build_agent(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids))
             _graph_cache[key] = entry
         return entry[1]

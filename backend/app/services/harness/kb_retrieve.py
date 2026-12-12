@@ -28,12 +28,18 @@ class KbRetrieveArgs(BaseModel):
     top_k: int = Field(default=5, description="返回的切片数量，默认 5")
 
 
-def _retrieve(query: str, top_k: int) -> str:
-    """调管理后台 /retrieve 接口，把切片 + 关系 + 关系答案格式化为文本。"""
+def _retrieve(query: str, top_k: int, kb_ids: frozenset[int] | None = None) -> str:
+    """调管理后台 /retrieve 接口，把切片 + 关系 + 关系答案格式化为文本。
+
+    kb_ids：Agent 绑定的知识库 id 集合（非空时只检索这些知识库；None/空 = 检索全部）。
+    """
+    body: dict = {"query": query, "top_k": top_k}
+    if kb_ids:
+        body["kb_ids"] = sorted(kb_ids)
     try:
         resp = httpx.post(
             f"{_AGENT_KB_BASE}/retrieve",
-            json={"query": query, "top_k": top_k},
+            json=body,
             headers=_AUTH_HEADERS,
             timeout=30.0,
         )
@@ -68,10 +74,10 @@ def _retrieve(query: str, top_k: int) -> str:
     return "\n".join(lines)
 
 
-def build_kb_retrieve_tool() -> StructuredTool:
-    """构建内部知识库检索工具。"""
+def build_kb_retrieve_tool(kb_ids: frozenset[int] | None = None) -> StructuredTool:
+    """构建内部知识库检索工具；kb_ids 非空时把检索限定在绑定的知识库内。"""
     return StructuredTool.from_function(
-        func=lambda query, top_k=settings.kb_retrieve_top_k: _retrieve(query, top_k),
+        func=lambda query, top_k=settings.kb_retrieve_top_k: _retrieve(query, top_k, kb_ids),
         name="kb_retrieve",
         description=(
             "内部知识库检索工具：当需要查询企业私有知识库、内部文档、规章制度、"
@@ -83,8 +89,11 @@ def build_kb_retrieve_tool() -> StructuredTool:
     )
 
 
-def kb_retrieve_tools() -> list:
-    """按配置返回内部知识库检索工具列表（禁用时为空列表）。"""
+def kb_retrieve_tools(kb_ids: frozenset[int] | None = None) -> list:
+    """按配置返回内部知识库检索工具列表（禁用时为空列表）。
+
+    kb_ids 非空时只检索绑定的知识库（Agent 级知识库绑定）。
+    """
     if not settings.kb_retrieve_enabled:
         return []
-    return [build_kb_retrieve_tool()]
+    return [build_kb_retrieve_tool(kb_ids)]

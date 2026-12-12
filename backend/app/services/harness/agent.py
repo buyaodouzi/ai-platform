@@ -61,9 +61,10 @@ async def run(
     enabled_mcp_ids: frozenset[int] | None = None,
     tool_ids: frozenset[int] | None = None,
     thread_id: str | None = None,
+    kb_ids: frozenset[int] | None = None,
 ) -> AIMessage:
     """非流式：跑完整张图，返回最终 AI 消息。"""
-    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
     config = {"configurable": {"thread_id": thread_id}} if thread_id else None
     result = await graph.ainvoke(
         {"messages": await _graph_input(messages, thread_id)}, config=config
@@ -78,13 +79,14 @@ async def run_with_usage(
     enabled_mcp_ids: frozenset[int] | None = None,
     tool_ids: frozenset[int] | None = None,
     thread_id: str | None = None,
+    kb_ids: frozenset[int] | None = None,
 ) -> tuple[str, dict]:
     """非流式：跑完整张图，返回 (最终文本, 累计 token 用量)。
 
     注意：thread_id 非空（checkpoint 模式）时 result["messages"] 是全量历史，
     累计 usage 会重复计入旧消息——当前编排路径不传 thread_id，无此问题；待 Phase2 修正。
     """
-    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
     config = {"configurable": {"thread_id": thread_id}} if thread_id else None
     result = await graph.ainvoke(
         {"messages": await _graph_input(messages, thread_id)}, config=config
@@ -107,9 +109,10 @@ async def stream(
     enabled_mcp_ids: frozenset[int] | None = None,
     tool_ids: frozenset[int] | None = None,
     thread_id: str | None = None,
+    kb_ids: frozenset[int] | None = None,
 ):
     """流式：逐 chunk 产出 (message_chunk, metadata)，由端点层组装 SSE。"""
-    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids)
+    graph = get_agent_graph(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
     config = {"configurable": {"thread_id": thread_id}} if thread_id else None
     async for chunk, meta in graph.astream(
         {"messages": await _graph_input(messages, thread_id)},
