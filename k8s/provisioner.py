@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -291,6 +292,148 @@ def delete_user_instance(
     else:
         results["pvc"] = "kept"
     return results
+
+
+def restart_user_instance(
+    user_id: int | str, namespace: str = DEFAULT_NAMESPACE
+) -> dict:
+    """滚动重启用户实例：给 Pod 模板打 `ai-platform/restartedAt` 注解，触发 RS 重建 Pod。"""
+    client = _client()
+    apps = client.AppsV1Api()
+    dep_name = f"ai-user-{user_id}"
+    dep = apps.read_namespaced_deployment(dep_name, namespace)
+    template = dep.spec.template
+    ann = dict(template.metadata.annotations or {})
+    ann["ai-platform/restartedAt"] = (
+        datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    )
+    template.metadata.annotations = ann
+    apps.patch_namespaced_deployment(dep_name, namespace, dep)
+    return {"deployment": dep_name, "restarted": True}
+
+
+def _status_from_objects(
+    deployment: dict | None, pods: list[dict], pvc: dict | None
+) -> dict:
+    """把 K8s 对象（已 sanitize 成 dict）组装成实例状态（纯函数，可无集群单测）。"""
+    dep = deployment or {}
+    meta = dep.get("metadata", {}) or {}
+    spec = dep.get("spec", {}) or {}
+    status = dep.get("status", {}) or {}
+    template = spec.get("template", {}) or {}
+    pod_spec = template.get("spec", {}) or {}
+    containers = pod_spec.get("containers", []) or []
+
+    name = meta.get("name", "")
+    user_id = name.removeprefix("ai-user-") if name.startswith("ai-user-") else name
+
+    replicas = status.get("replicas", 0) or 0
+    ready = status.get("readyReplicas", 0) or 0
+    pod_phases = [p.get("status", {}).get("phase", "Unknown") for p in pods]
+    if pod_phases:
+        phase = pod_phases[0]
+    elif replicas > 0 and ready >= replicas:
+        phase = "Ready"
+    elif replicas > 0:
+        phase = "Pending"
+    else:
+        phase = "Sleeping"
+
+    pvc_meta = (pvc or {}).get("metadata", {}) or {}
+    pvc_status = (pvc or {}).get("status", {}) or {}
+    pvc_requests = (
+        ((pvc or {}).get("spec", {}) or {}).get("resources", {}) or {}
+    ).get("requests", {}) or {}
+
+    restarted_at = (template.get("metadata", {}) or {}).get("annotations", {}) or {}
+    return {
+        "user_id": user_id,
+        "name": name,
+        "replicas": replicas,
+        "ready_replicas": ready,
+        "phase": phase,
+        "image": containers[0].get("image", "") if containers else "",
+        "restarted_at": restarted_at.get("ai-platform/restartedAt"),
+        "pvc": {
+            "name": pvc_meta.get("name", ""),
+            "phase": pvc_status.get("phase", "Absent"),
+            "capacity": pvc_requests.get("storage", ""),
+        },
+        "created_at": meta.get("creationTimestamp"),
+    }
+
+
+def list_user_instances(namespace: str = DEFAULT_NAMESPACE) -> list[dict]:
+    """列出全部每用户实例状态（Deployment + Pod + PVC 聚合）。"""
+    client = _client()
+    apps = client.AppsV1Api()
+    core = client.CoreV1Api()
+    api = client.ApiClient()
+
+    deps = apps.list_namespaced_deployment(
+        namespace, label_selector="component=user-instance"
+    ).items
+    pods_by_user: dict[str, object] = {}
+    for p in core.list_namespaced_pod(
+        namespace, label_selector="component=user-instance"
+    ).items:
+        uid = (p.metadata.labels or {}).get("user")
+        if uid:
+            pods_by_user[uid] = p
+
+    results: list[dict] = []
+    for dep in deps:
+        uid = (dep.metadata.labels or {}).get("user") or dep.metadata.name.replace(
+            "ai-user-", "", 1
+        )
+        pvc_name = f"ai-user-{uid}-data"
+        try:
+            pvc = core.read_namespaced_persistent_volume_claim(pvc_name, namespace)
+            pvc_dict = api.sanitize_for_serialization(pvc)
+        except client.rest.ApiException:
+            pvc_dict = None
+        pod = pods_by_user.get(uid)
+        results.append(
+            _status_from_objects(
+                api.sanitize_for_serialization(dep),
+                [api.sanitize_for_serialization(pod)] if pod is not None else [],
+                pvc_dict,
+            )
+        )
+    return results
+
+
+def get_user_instance(
+    user_id: int | str, namespace: str = DEFAULT_NAMESPACE
+) -> dict | None:
+    """读取单个用户实例状态；不存在返回 None。"""
+    client = _client()
+    apps = client.AppsV1Api()
+    core = client.CoreV1Api()
+    api = client.ApiClient()
+    dep_name = f"ai-user-{user_id}"
+    try:
+        dep = apps.read_namespaced_deployment(dep_name, namespace)
+    except client.rest.ApiException as e:
+        if e.status == 404:
+            return None
+        raise
+
+    pods = core.list_namespaced_pod(
+        namespace, label_selector=f"user={user_id}"
+    ).items
+    try:
+        pvc = core.read_namespaced_persistent_volume_claim(
+            f"ai-user-{user_id}-data", namespace
+        )
+        pvc_dict = api.sanitize_for_serialization(pvc)
+    except client.rest.ApiException:
+        pvc_dict = None
+    return _status_from_objects(
+        api.sanitize_for_serialization(dep),
+        [api.sanitize_for_serialization(p) for p in pods],
+        pvc_dict,
+    )
 
 
 # ---------------------------------------------------------------------------

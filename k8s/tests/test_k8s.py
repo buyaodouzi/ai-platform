@@ -303,3 +303,230 @@ def test_public_login_no_control_plane_503(monkeypatch):
     r = _run(_t())
     assert r.status_code == 503
     assert "控制面" in r.text
+
+
+# ---------------------------------------------------------------------------
+# provisioner：实例状态组装（纯函数）+ 重启/列表/单查（无集群）
+# ---------------------------------------------------------------------------
+
+def _dep(name="ai-user-7", replicas=1, ready=1, image="reg/backend:v1"):
+    return {
+        "metadata": {
+            "name": name,
+            "creationTimestamp": "2026-01-01T00:00:00Z",
+        },
+        "spec": {
+            "template": {
+                "spec": {
+                    "containers": [{"image": image}],
+                },
+                "metadata": {"annotations": {}},
+            }
+        },
+        "status": {"replicas": replicas, "readyReplicas": ready},
+    }
+
+
+def _pod(phase="Running"):
+    return {"metadata": {"labels": {"user": "7"}}, "status": {"phase": phase}}
+
+
+def _pvc(name="ai-user-7-data", phase="Bound", storage="5Gi"):
+    return {
+        "metadata": {"name": name},
+        "spec": {"resources": {"requests": {"storage": storage}}},
+        "status": {"phase": phase},
+    }
+
+
+def test_status_from_objects_ready():
+    st = provisioner._status_from_objects(_dep(), [_pod("Running")], _pvc())
+    assert st["user_id"] == "7"
+    assert st["phase"] == "Running"  # 有 pod 取首 pod phase
+    assert st["replicas"] == 1
+    assert st["ready_replicas"] == 1
+    assert st["image"] == "reg/backend:v1"
+    assert st["pvc"]["phase"] == "Bound"
+    assert st["pvc"]["capacity"] == "5Gi"
+
+
+def test_status_from_objects_sleeping():
+    st = provisioner._status_from_objects(_dep(replicas=0, ready=0), [], _pvc())
+    assert st["phase"] == "Sleeping"
+
+
+def test_status_from_objects_pending_no_pods():
+    st = provisioner._status_from_objects(_dep(replicas=1, ready=0), [], _pvc())
+    assert st["phase"] == "Pending"
+
+
+def test_status_from_objects_pvc_absent():
+    st = provisioner._status_from_objects(_dep(), [], None)
+    assert st["pvc"]["phase"] == "Absent"
+    assert st["pvc"]["name"] == ""
+
+
+def test_status_from_objects_restarted_at():
+    dep = _dep()
+    dep["spec"]["template"]["metadata"]["annotations"] = {
+        "ai-platform/restartedAt": "2026-01-01T00:00:00Z"
+    }
+    st = provisioner._status_from_objects(dep, [], None)
+    assert st["restarted_at"] == "2026-01-01T00:00:00Z"
+
+
+# ---------------------------------------------------------------------------
+# router：管理面 /admin/instances（鉴权 + 代理 provisioner + 无集群降级）
+# ---------------------------------------------------------------------------
+
+def _admin_headers(key="admin-secret"):
+    return {"authorization": f"Bearer {key}"}
+
+
+def test_admin_requires_key(monkeypatch):
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "")
+
+    async def _t():
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get("/admin/instances", headers=_admin_headers())
+
+    r = _run(_t())
+    assert r.status_code == 403
+
+
+def test_admin_wrong_key(monkeypatch):
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "admin-secret")
+
+    async def _t():
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get("/admin/instances", headers=_admin_headers("nope"))
+
+    r = _run(_t())
+    assert r.status_code == 403
+
+
+def test_admin_list_instances(monkeypatch):
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "admin-secret")
+    monkeypatch.setattr(
+        provisioner,
+        "list_user_instances",
+        lambda ns: [provisioner._status_from_objects(_dep(), [], _pvc())],
+    )
+
+    async def _t():
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get("/admin/instances", headers=_admin_headers())
+
+    r = _run(_t())
+    assert r.status_code == 200
+    body = r.json()
+    assert body["connected"] is True
+    assert len(body["instances"]) == 1
+    assert body["instances"][0]["user_id"] == "7"
+
+
+def test_admin_get_instance(monkeypatch):
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "admin-secret")
+    monkeypatch.setattr(
+        provisioner,
+        "get_user_instance",
+        lambda uid, ns: provisioner._status_from_objects(_dep(), [], _pvc())
+        if uid == "7"
+        else None,
+    )
+
+    async def _t():
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get("/admin/instances/7", headers=_admin_headers())
+
+    r = _run(_t())
+    assert r.status_code == 200
+    assert r.json()["instance"]["name"] == "ai-user-7"
+    assert r.json()["instance"]["user_id"] == "7"
+
+
+def test_admin_lifecycle_actions(monkeypatch):
+    """wake/sleep/restart/delete 正确透传到 provisioner 对应函数。"""
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "admin-secret")
+    calls = {}
+    monkeypatch.setattr(
+        provisioner,
+        "ensure_user_instance",
+        lambda uid, img, ns: calls.setdefault("wake", uid),
+    )
+    monkeypatch.setattr(
+        provisioner, "scale_user_instance", lambda uid, r, ns: calls.setdefault("sleep", uid)
+    )
+    monkeypatch.setattr(
+        provisioner, "restart_user_instance", lambda uid, ns: calls.setdefault("restart", uid)
+    )
+    monkeypatch.setattr(
+        provisioner,
+        "delete_user_instance",
+        lambda uid, ns, delete_pvc: calls.setdefault("delete", (uid, delete_pvc)),
+    )
+
+    async def _t(method, path, **kw):
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.request(method, path, headers=_admin_headers(), **kw)
+
+    r = _run(_t("POST", "/admin/instances/9/wake"))
+    assert r.status_code == 200 and r.json()["connected"] is True
+    r = _run(_t("POST", "/admin/instances/9/sleep"))
+    assert r.status_code == 200
+    r = _run(_t("POST", "/admin/instances/9/restart"))
+    assert r.status_code == 200
+    r = _run(_t("DELETE", "/admin/instances/9", params={"delete_pvc": "false"}))
+    assert r.status_code == 200
+
+    assert calls == {
+        "wake": "9",
+        "sleep": "9",
+        "restart": "9",
+        "delete": ("9", False),
+    }
+
+
+def test_admin_delete_pvc_default_true(monkeypatch):
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "admin-secret")
+    captured = {}
+    monkeypatch.setattr(
+        provisioner,
+        "delete_user_instance",
+        lambda uid, ns, delete_pvc: captured.setdefault("d", delete_pvc),
+    )
+
+    async def _t():
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.delete("/admin/instances/9", headers=_admin_headers())
+
+    r = _run(_t())
+    assert r.status_code == 200
+    assert captured["d"] is True
+
+
+def test_admin_cluster_degrade(monkeypatch):
+    """provisioner 调用抛异常（无集群配置）→ connected:False + 503。"""
+    monkeypatch.setattr(router, "ADMIN_API_KEY", "admin-secret")
+
+    def _boom(ns):
+        raise RuntimeError("Unable to load kube config")
+
+    monkeypatch.setattr(provisioner, "list_user_instances", _boom)
+
+    async def _t():
+        transport = httpx.ASGITransport(app=router.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.get("/admin/instances", headers=_admin_headers())
+
+    r = _run(_t())
+    assert r.status_code == 503
+    body = r.json()
+    assert body["connected"] is False
+    assert "kube config" in body["detail"]

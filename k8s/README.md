@@ -10,18 +10,18 @@
 | `storage-class.yaml` | StorageClass `ssd-retain`（`reclaimPolicy: Retain`，数据不随 PVC 误删而丢） |
 | `shared-services.yaml` | 共享资源：Secret + 共享 MySQL + 共享 Qdrant + 共享前端 Nginx（admin 由另一仓库部署） |
 | `user-instance.yaml` | 每用户实例模板：PVC + Deployment + Service（`{{USER_ID}}` 由 provisioner 渲染） |
-| `provisioner.py` | 轻量 provisioner：渲染/建/扩缩容/删 用户实例（渲染+校验可无集群单测） |
-| `router.py` | 轻量 Gateway：解析 JWT → user_id → 转发到 `ai-user-{user_id}`（header 路由 + SSE 透传 + 冷启动唤醒 + 灰度 fallback + 公开端点转发控制面） |
+| `provisioner.py` | 轻量 provisioner：渲染/建/扩缩容/删/列表/重启 用户实例（渲染+校验可无集群单测） |
+| `router.py` | 轻量 Gateway：解析 JWT → user_id → 转发到 `ai-user-{user_id}`（header 路由 + SSE 透传 + 冷启动唤醒 + 灰度 fallback + 公开端点转发控制面 + 管理面 `/admin/instances`） |
 | `ingress.yaml` | 入口：`/api/*` → `ai-router`，`/` → `ai-frontend`（含 router Deployment/Service + `/healthz` 探针 + 灰度/控制面 env） |
 | `Dockerfile.router` | 构建 `ai-router` 镜像（构建上下文 = `k8s/`，含 router+provisioner+模板） |
-| `tests/test_k8s.py` | 无集群单测（15 例）：provisioner 渲染/校验 + router healthz/鉴权/透传/SSE/冷启动唤醒/灰度/公开端点控制面 |
+| `tests/test_k8s.py` | 无集群单测（27 例）：provisioner 渲染/校验/状态组装 + router healthz/鉴权/透传/SSE/冷启动唤醒/灰度/公开端点控制面/管理面 |
 | `../backend/scripts/migrate_legacy_conversations.py` | Phase 4 老会话迁移脚本（MySQL → 每用户 SQLite） |
 
 ## 无集群测试
 
 ```bash
 pip install pytest fastapi uvicorn httpx pyjwt pyyaml
-PYTHONPATH=k8s pytest k8s/tests/test_k8s.py -v   # 13 passed
+PYTHONPATH=k8s pytest k8s/tests/test_k8s.py -v   # 27 passed
 ```
 
 ## 部署步骤
@@ -62,8 +62,23 @@ python k8s/provisioner.py delete 101
 `provisioner.py` 三组能力（详见 `docs/单用户单容器架构设计.md` §7/§10）：
 
 1. **渲染+校验**（无集群依赖，可单测）：`render_user_manifests` / `validate_user_manifests` / `render_and_validate`，校验 PVC 存储类=Retain、Deployment 关键 env 齐全、Service selector 与 Pod labels 一致。
-2. **K8s 操作**（惰性导入 `kubernetes` client）：`ensure_user_instance`（建/唤醒）、`scale_user_instance`（0=休眠）、`delete_user_instance`（含显式删 PVC）。
+2. **K8s 操作**（惰性导入 `kubernetes` client）：`ensure_user_instance`（建/唤醒）、`scale_user_instance`（0=休眠）、`delete_user_instance`（含显式删 PVC）、`list_user_instances` / `get_user_instance`（列表/单查状态）、`restart_user_instance`（打 `restartedAt` 注解触发滚动重启）。
 3. **router / 共享服务渲染**：`render_router_manifests`（入口模板）、`render_shared_services`（共享控制面模板）。
+
+## 管理面 API（admin 后台「容器管理」）
+
+`router.py` 提供管理面端点，供 admin 后台经 `Bearer <ADMIN_API_KEY>` 间接控制用户容器组（admin 不直接持有集群权限）。env：`ADMIN_API_KEY`（与 admin 侧 `AI_ROUTER_API_KEY` 一致，空=管理面禁用）。
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/admin/instances` | 列出全部用户实例状态（Deployment+Pod+PVC 聚合） |
+| GET | `/admin/instances/{user_id}` | 单查（不存在返回 `instance: null`） |
+| POST | `/admin/instances/{user_id}/wake` | 唤醒（scale=1 或首次创建） |
+| POST | `/admin/instances/{user_id}/sleep` | 休眠（scale-to-0，PVC 保留） |
+| POST | `/admin/instances/{user_id}/restart` | 滚动重启 |
+| DELETE | `/admin/instances/{user_id}?delete_pvc=true\|false` | 删除容器组（`delete_pvc` 控制是否连同 PVC） |
+
+所有端点返回 `{connected, ...}` 信封：集群未接入/调用失败时 `connected=false`（HTTP 503），admin 据此显示「未接入集群」。
 
 生产可挂到 admin backend 的登录/删除事件上调用（首次登录→ensure，空闲→scale-to-0，删号→delete）。
 

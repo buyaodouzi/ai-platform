@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 import time
 
@@ -35,6 +36,9 @@ FALLBACK_BACKEND_URL = os.getenv("FALLBACK_BACKEND_URL", "").strip().rstrip("/")
 # 共享控制面（登录/注册等无 token 的公开端点由它处理，无法按 user_id 路由）；
 # 灰度期间指向旧 compose 后端（同一 SECRET_KEY + 同一 MySQL users，token 互通）。
 CONTROL_PLANE_URL = os.getenv("CONTROL_PLANE_URL", "").strip().rstrip("/")
+# 管理面密钥：admin 后台经 `/admin/instances` 控制用户容器组时用 Bearer 传递；
+# 空 = 管理面禁用（所有 /admin/* 返回 403）。与 admin 侧 ai_router_api_key 保持一致。
+ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "").strip()
 # 无 token 的公开端点（无需 user_id，转发到控制面）；注意 path 参数不含前导斜杠
 PUBLIC_PATHS = {"api/v1/auth/login", "api/v1/auth/register"}
 # 唤醒重试：最多等 N 秒，每 RETRY_INTERVAL 秒探测一次
@@ -148,6 +152,132 @@ async def _wait_until_ready(user_id: str) -> bool:
                 pass
             await asyncio.sleep(RETRY_INTERVAL_SECONDS)
     return False
+
+
+# ---------------------------------------------------------------------------
+# 管理面（admin 后台经此控制用户容器组；须注册在 catch-all 之前）
+# ---------------------------------------------------------------------------
+
+def _admin_authorized(request: Request) -> bool:
+    """校验管理面 Bearer 密钥（常数时间比较）。"""
+    if not ADMIN_API_KEY:
+        return False
+    auth = request.headers.get("authorization", "")
+    token = (
+        auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
+    )
+    return bool(token) and hmac.compare_digest(token, ADMIN_API_KEY)
+
+
+def _cluster_error(exc: Exception) -> JSONResponse:
+    """K8s 未接入/调用失败时的降级响应（admin 据此显示「未接入集群」）。"""
+    return JSONResponse(
+        {"connected": False, "detail": f"K8s 集群未接入或不可用: {exc}"},
+        status_code=503,
+    )
+
+
+@app.get("/admin/instances")
+def admin_list_instances(request: Request):
+    if not _admin_authorized(request):
+        return JSONResponse({"detail": "管理面未授权"}, status_code=403)
+    try:
+        from provisioner import list_user_instances
+    except ImportError as exc:
+        return _cluster_error(exc)
+    try:
+        return {"connected": True, "instances": list_user_instances(NAMESPACE)}
+    except Exception as exc:  # noqa: BLE001
+        return _cluster_error(exc)
+
+
+@app.get("/admin/instances/{user_id}")
+def admin_get_instance(request: Request, user_id: str):
+    if not _admin_authorized(request):
+        return JSONResponse({"detail": "管理面未授权"}, status_code=403)
+    try:
+        from provisioner import get_user_instance
+    except ImportError as exc:
+        return _cluster_error(exc)
+    try:
+        return {
+            "connected": True,
+            "instance": get_user_instance(user_id, NAMESPACE),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _cluster_error(exc)
+
+
+@app.post("/admin/instances/{user_id}/wake")
+def admin_wake_instance(request: Request, user_id: str):
+    """唤醒（scale=1 或首次创建）。"""
+    if not _admin_authorized(request):
+        return JSONResponse({"detail": "管理面未授权"}, status_code=403)
+    try:
+        from provisioner import ensure_user_instance
+    except ImportError as exc:
+        return _cluster_error(exc)
+    try:
+        return {
+            "connected": True,
+            "result": ensure_user_instance(user_id, BACKEND_IMAGE, NAMESPACE),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _cluster_error(exc)
+
+
+@app.post("/admin/instances/{user_id}/sleep")
+def admin_sleep_instance(request: Request, user_id: str):
+    """休眠（scale-to-0，PVC 保留）。"""
+    if not _admin_authorized(request):
+        return JSONResponse({"detail": "管理面未授权"}, status_code=403)
+    try:
+        from provisioner import scale_user_instance
+    except ImportError as exc:
+        return _cluster_error(exc)
+    try:
+        return {
+            "connected": True,
+            "result": scale_user_instance(user_id, 0, NAMESPACE),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _cluster_error(exc)
+
+
+@app.post("/admin/instances/{user_id}/restart")
+def admin_restart_instance(request: Request, user_id: str):
+    """滚动重启（打 restartedAt 注解触发 RS 重建 Pod）。"""
+    if not _admin_authorized(request):
+        return JSONResponse({"detail": "管理面未授权"}, status_code=403)
+    try:
+        from provisioner import restart_user_instance
+    except ImportError as exc:
+        return _cluster_error(exc)
+    try:
+        return {
+            "connected": True,
+            "result": restart_user_instance(user_id, NAMESPACE),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _cluster_error(exc)
+
+
+@app.delete("/admin/instances/{user_id}")
+def admin_delete_instance(request: Request, user_id: str, delete_pvc: bool = True):
+    """删除用户容器组；delete_pvc=True 连同 PVC 删除，False 保留数据卷。"""
+    if not _admin_authorized(request):
+        return JSONResponse({"detail": "管理面未授权"}, status_code=403)
+    try:
+        from provisioner import delete_user_instance
+    except ImportError as exc:
+        return _cluster_error(exc)
+    try:
+        return {
+            "connected": True,
+            "result": delete_user_instance(user_id, NAMESPACE, delete_pvc=delete_pvc),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return _cluster_error(exc)
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
