@@ -68,12 +68,15 @@ def get_checkpointer() -> AsyncSqliteSaver:
 
 
 def _build_llm(model_config: dict) -> ChatOpenAI:
-    """OpenAI 兼容协议连接模型（base_url 含 /v1）。"""
+    """OpenAI 兼容协议连接模型（base_url 含 /v1）。
+
+    温度：优先读 Agent 配置（model_config["temperature"]），否则回退全局 settings.agent_temperature。
+    """
     return ChatOpenAI(
         model=model_config.get("model", settings.agent_model),
         base_url=model_config.get("api_base", f"{settings.deepseek_base_url.rstrip('/')}/v1").rstrip("/"),
         api_key=model_config.get("api_key", settings.deepseek_api_key) or "not-configured",
-        temperature=settings.agent_temperature,
+        temperature=model_config.get("temperature", settings.agent_temperature),
         streaming=True,
         stream_usage=True,
         timeout=120,

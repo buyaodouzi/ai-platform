@@ -127,6 +127,9 @@ async def _run_member(username: str, member: dict, instruction: str) -> tuple[st
     agent = member.get("agent") or {}
     model = agent.get("model") or "deepseek-v4-flash"
     cfg = await quota.resolve_model(username, model) or {}
+    # Agent 级温度注入 cfg，供 _build_llm 读取（None 时走全局 agent_temperature 回退）
+    if agent.get("temperature") is not None:
+        cfg["temperature"] = agent["temperature"]
     tool_ids = frozenset(agent.get("tool_ids") or [])
     skill_ids = frozenset(agent.get("skill_ids") or [])
     mcp_ids = frozenset(agent.get("mcp_ids") or [])
