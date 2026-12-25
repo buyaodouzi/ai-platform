@@ -77,6 +77,7 @@ import {
   Fold,
   MagicStick,
   Monitor,
+  Notebook,
   Plus,
   Setting,
   SwitchButton,
@@ -110,6 +111,7 @@ const menuItems: MenuItem[] = [
   { label: 'RAG', path: '/rag', icon: Collection },
   { label: '自动化任务', path: '/automation', icon: Timer },
   { label: '成本账单', path: '/cost', icon: Coin },
+  { label: '我的小说', path: '/novels', icon: Notebook },
   { label: '设置', path: '/settings', icon: Setting },
 ]
 

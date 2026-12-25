@@ -68,6 +68,12 @@ const router = createRouter({
           name: 'settings',
           component: () => import('@/views/SettingsView.vue'),
         },
+        {
+          path: 'novels',
+          name: 'novels',
+          component: () => import('@/views/NovelLibraryView.vue'),
+          meta: { title: '我的小说' },
+        },
       ],
     },
     {

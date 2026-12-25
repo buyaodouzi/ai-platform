@@ -185,6 +185,7 @@ def test_build_novel_tools_names():
         "novel_reject",
         "novel_chapters",
         "novel_clues",
+        "novel_storyline",
     }
 
 
@@ -211,19 +212,42 @@ def test_m2_getters_fail_open(monkeypatch):
     assert _run(novel_client.get_branches("alice", 3)) == []
 
 
+# ---------- M3 聚合/情节流客户端 ----------
+
+def test_m3_getters_paths_and_passthrough(monkeypatch):
+    client = _fake_client(
+        monkeypatch,
+        _FakeResp(200, {"nodes": [{"fact_key": "聚合@卷1"}], "count": 1}),
+    )
+    assert _run(novel_client.get_aggregates("bob", 3)) == {"nodes": [{"fact_key": "聚合@卷1"}], "count": 1}
+    assert client.calls[-1]["url"].endswith("/novels/3/aggregates")
+    _fake_client(monkeypatch, _FakeResp(200, {"chapters": [{"chapter_no": 1}], "total": 1, "finished": 1, "emotion_range": [-5, 5]}))
+    data = _run(novel_client.get_storyline("bob", 3))
+    assert data["finished"] == 1 and data["chapters"][0]["chapter_no"] == 1
+
+
+def test_m3_getters_fail_open(monkeypatch):
+    _fake_client(monkeypatch, _FakeResp(500, None))
+    assert _run(novel_client.get_aggregates("alice", 3)) == {"nodes": [], "count": 0}
+    data = _run(novel_client.get_storyline("alice", 3))
+    assert data == {"chapters": [], "total": 0, "finished": 0, "emotion_range": [-5, 5]}
+
+
 # ---------- 用户侧端点注册 ----------
 
 def test_novels_api_router_paths():
     paths = {getattr(r, "path", "") for r in novels_api.router.routes}
     expected = {
-        "/novels/projects",
-        "/novels/projects/{project_id}",
-        "/novels/projects/{project_id}/memory",
-        "/novels/projects/{project_id}/chapters",
-        "/novels/projects/{project_id}/chapters/{chapter_no}",
-        "/novels/projects/{project_id}/advance",
-        "/novels/projects/{project_id}/reject",
-        "/novels/projects/{project_id}/run",
+        "/projects",
+        "/projects/{project_id}",
+        "/projects/{project_id}/memory",
+        "/projects/{project_id}/chapters",
+        "/projects/{project_id}/chapters/{chapter_no}",
+        "/projects/{project_id}/advance",
+        "/projects/{project_id}/reject",
+        "/projects/{project_id}/run",
+        "/projects/{project_id}/aggregates",
+        "/projects/{project_id}/storyline",
     }
     missing = expected - paths
     assert not missing, f"未注册端点: {missing}"

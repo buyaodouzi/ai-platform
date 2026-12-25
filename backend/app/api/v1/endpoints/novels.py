@@ -49,7 +49,7 @@ def _or_502(data, what: str):
     return data
 
 
-@router.post("/novels/projects", status_code=201)
+@router.post("/projects", status_code=201)
 async def create_project(
     payload: NovelCreateIn,
     current_user: User = Depends(get_current_active_user),
@@ -65,12 +65,12 @@ async def create_project(
     return _or_502(project, "创建小说")
 
 
-@router.get("/novels/projects")
+@router.get("/projects")
 async def list_projects(current_user: User = Depends(get_current_active_user)):
     return await novel_client.list_projects(current_user.username)
 
 
-@router.get("/novels/projects/{project_id}")
+@router.get("/projects/{project_id}")
 async def get_project(project_id: int, current_user: User = Depends(get_current_active_user)):
     project = await novel_client.get_project(current_user.username, project_id)
     if project is None:
@@ -78,7 +78,7 @@ async def get_project(project_id: int, current_user: User = Depends(get_current_
     return project
 
 
-@router.get("/novels/projects/{project_id}/memory")
+@router.get("/projects/{project_id}/memory")
 async def get_memory(
     project_id: int,
     keys: str | None = None,
@@ -88,12 +88,12 @@ async def get_memory(
     return await novel_client.get_memory(current_user.username, project_id, keys=keys, limit=limit)
 
 
-@router.get("/novels/projects/{project_id}/chapters")
+@router.get("/projects/{project_id}/chapters")
 async def list_chapters(project_id: int, current_user: User = Depends(get_current_active_user)):
     return await novel_client.list_chapters(current_user.username, project_id)
 
 
-@router.get("/novels/projects/{project_id}/chapters/{chapter_no}")
+@router.get("/projects/{project_id}/chapters/{chapter_no}")
 async def get_chapter(
     project_id: int, chapter_no: int, current_user: User = Depends(get_current_active_user)
 ):
@@ -103,13 +103,13 @@ async def get_chapter(
     return chapter
 
 
-@router.post("/novels/projects/{project_id}/advance")
+@router.post("/projects/{project_id}/advance")
 async def advance(project_id: int, current_user: User = Depends(get_current_active_user)):
     result = await novel_client.advance(current_user.username, project_id)
     return _or_502(result, "推进状态机")
 
 
-@router.post("/novels/projects/{project_id}/reject")
+@router.post("/projects/{project_id}/reject")
 async def reject(
     project_id: int, payload: RejectIn, current_user: User = Depends(get_current_active_user)
 ):
@@ -117,7 +117,19 @@ async def reject(
     return _or_502(result, "打回")
 
 
-@router.post("/novels/projects/{project_id}/run")
+@router.get("/projects/{project_id}/aggregates")
+async def get_aggregates(project_id: int, current_user: User = Depends(get_current_active_user)):
+    """M3 聚合/闭包视图（L2 阅读页「层级聚合」数据源）。"""
+    return await novel_client.get_aggregates(current_user.username, project_id)
+
+
+@router.get("/projects/{project_id}/storyline")
+async def get_storyline(project_id: int, current_user: User = Depends(get_current_active_user)):
+    """M3 情节流视图（L2 阅读页情感弧线/伏笔追踪/Storyline 数据源）。"""
+    return await novel_client.get_storyline(current_user.username, project_id)
+
+
+@router.post("/projects/{project_id}/run")
 async def run_stage(
     project_id: int,
     payload: StageRunIn,

@@ -115,6 +115,18 @@ async def get_branches(username: str, project_id: int) -> list[dict[str, Any]]:
     return data if isinstance(data, list) else []
 
 
+async def get_aggregates(username: str, project_id: int) -> dict[str, Any]:
+    """M3 聚合/闭包视图：{nodes, count}（卷摘要/闭包警告/返修记录）；失败返回空结构。"""
+    status, data = await _request("GET", f"/novels/{project_id}/aggregates", username=username)
+    return data if isinstance(data, dict) else {"nodes": [], "count": 0}
+
+
+async def get_storyline(username: str, project_id: int) -> dict[str, Any]:
+    """M3 情节流视图：{chapters, total, finished, emotion_range}；失败返回空结构。"""
+    status, data = await _request("GET", f"/novels/{project_id}/storyline", username=username)
+    return data if isinstance(data, dict) else {"chapters": [], "total": 0, "finished": 0, "emotion_range": [-5, 5]}
+
+
 async def list_chapters(username: str, project_id: int) -> list[dict[str, Any]]:
     status, data = await _request("GET", f"/novels/{project_id}/chapters", username=username)
     return data if isinstance(data, list) else []

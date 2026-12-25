@@ -3,7 +3,7 @@
 把管理后台的 /novels 台账 API 包装成 LangChain StructuredTool，供「专业写小说」
 主编 Agent 调用。工具名与主编 system_prompt 一一对应：
 novel_status / novel_create / novel_memory / novel_run_stage / novel_advance /
-novel_reject / novel_chapters / novel_clues。
+novel_reject / novel_chapters / novel_clues / novel_storyline。
 
 协议（写进工具描述，靠 LLM 遵守）：
 1. 每个环节先用 novel_run_stage 产出，把产出原文呈现给用户；
@@ -127,6 +127,18 @@ def _build_novel_tools(username: str) -> list[StructuredTool]:
             }
         )
 
+    def novel_storyline(project_id: int) -> str:
+        """查看全书情节流与聚合结论（M3）：逐章字数/情感值/审查结论/伏笔埋收 + 卷摘要/闭包警告/返修记录。向用户汇报全书进度、检查长篇一致性时调用。"""
+        storyline = _sync(novel_client.get_storyline(username, project_id))
+        aggregates = _sync(novel_client.get_aggregates(username, project_id))
+        return _dump(
+            {
+                "chapters": (storyline or {}).get("chapters", []),
+                "finished": (storyline or {}).get("finished", 0),
+                "aggregate_nodes": (aggregates or {}).get("nodes", []),
+            }
+        )
+
     return [
         StructuredTool.from_function(novel_status, name="novel_status", description=novel_status.__doc__ or ""),
         StructuredTool.from_function(novel_create, name="novel_create", description=novel_create.__doc__ or "", args_schema=_CreateArgs),
@@ -136,4 +148,5 @@ def _build_novel_tools(username: str) -> list[StructuredTool]:
         StructuredTool.from_function(novel_reject, name="novel_reject", description=novel_reject.__doc__ or "", args_schema=_RejectArgs),
         StructuredTool.from_function(novel_chapters, name="novel_chapters", description=novel_chapters.__doc__ or "", args_schema=_ProjectArgs),
         StructuredTool.from_function(novel_clues, name="novel_clues", description=novel_clues.__doc__ or "", args_schema=_ProjectArgs),
+        StructuredTool.from_function(novel_storyline, name="novel_storyline", description=novel_storyline.__doc__ or "", args_schema=_ProjectArgs),
     ]
