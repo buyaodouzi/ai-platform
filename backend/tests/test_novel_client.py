@@ -184,7 +184,31 @@ def test_build_novel_tools_names():
         "novel_advance",
         "novel_reject",
         "novel_chapters",
+        "novel_clues",
     }
+
+
+# ---------- M2 三视图客户端 ----------
+
+def test_get_clues_get_beliefs_get_branches_paths(monkeypatch):
+    client = _fake_client(
+        monkeypatch,
+        _FakeResp(200, {"open": [], "recycled": [], "open_count": 0}),
+    )
+    assert _run(novel_client.get_clues("bob", 3)) == {"open": [], "recycled": [], "open_count": 0}
+    urls = [c["url"] for c in client.calls]
+    assert urls[0].endswith("/novels/3/clues")
+    _fake_client(monkeypatch, _FakeResp(200, {"topics": [], "total": 0}))
+    assert _run(novel_client.get_beliefs("bob", 3)) == {"topics": [], "total": 0}
+    _fake_client(monkeypatch, _FakeResp(200, [{"id": 1}]))
+    assert _run(novel_client.get_branches("bob", 3)) == [{"id": 1}]
+
+
+def test_m2_getters_fail_open(monkeypatch):
+    _fake_client(monkeypatch, _FakeResp(500, None))
+    assert _run(novel_client.get_clues("alice", 3)) == {"open": [], "recycled": [], "open_count": 0}
+    assert _run(novel_client.get_beliefs("alice", 3)) == {"topics": [], "total": 0}
+    assert _run(novel_client.get_branches("alice", 3)) == []
 
 
 # ---------- 用户侧端点注册 ----------

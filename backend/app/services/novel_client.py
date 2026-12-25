@@ -89,12 +89,30 @@ async def get_project(username: str, project_id: int) -> dict[str, Any] | None:
 async def get_memory(
     username: str, project_id: int, keys: str | None = None, limit: int = 40
 ) -> dict[str, Any]:
-    """返回 admin 记忆汇总 {project, facts, characters}；失败返回 {}。"""
+    """返回 admin 记忆汇总 {project, facts, characters, open_foreshadows}；失败返回 {}。"""
     params: dict[str, Any] = {"limit": limit}
     if keys:
         params["keys"] = keys
     status, data = await _request("GET", f"/novels/{project_id}/memory", username=username, params=params)
     return data if isinstance(data, dict) else {}
+
+
+async def get_clues(username: str, project_id: int) -> dict[str, Any]:
+    """M2 开放线索视图：{open, recycled, open_count}；失败返回空结构。"""
+    status, data = await _request("GET", f"/novels/{project_id}/clues", username=username)
+    return data if isinstance(data, dict) else {"open": [], "recycled": [], "open_count": 0}
+
+
+async def get_beliefs(username: str, project_id: int) -> dict[str, Any]:
+    """M2 私有信念视图：{topics, total}；失败返回空结构。"""
+    status, data = await _request("GET", f"/novels/{project_id}/beliefs", username=username)
+    return data if isinstance(data, dict) else {"topics": [], "total": 0}
+
+
+async def get_branches(username: str, project_id: int) -> list[dict[str, Any]]:
+    """M2 假设分支存档：novel_branch 列表；失败返回 []。"""
+    status, data = await _request("GET", f"/novels/{project_id}/branches", username=username)
+    return data if isinstance(data, list) else []
 
 
 async def list_chapters(username: str, project_id: int) -> list[dict[str, Any]]:

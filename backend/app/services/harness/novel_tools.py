@@ -3,7 +3,7 @@
 把管理后台的 /novels 台账 API 包装成 LangChain StructuredTool，供「专业写小说」
 主编 Agent 调用。工具名与主编 system_prompt 一一对应：
 novel_status / novel_create / novel_memory / novel_run_stage / novel_advance /
-novel_reject / novel_chapters。
+novel_reject / novel_chapters / novel_clues。
 
 协议（写进工具描述，靠 LLM 遵守）：
 1. 每个环节先用 novel_run_stage 产出，把产出原文呈现给用户；
@@ -115,6 +115,18 @@ def _build_novel_tools(username: str) -> list[StructuredTool]:
         chapters = _sync(novel_client.list_chapters(username, project_id))
         return _dump(chapters)
 
+    def novel_clues(project_id: int) -> str:
+        """查询开放线索与角色信念矛盾（M2 三视图）：未回收伏笔（防伏笔断线）+ 私有信念矛盾组（防信息差剧情穿帮）。续写与规划章节前建议调用。"""
+        clues = _sync(novel_client.get_clues(username, project_id))
+        beliefs = _sync(novel_client.get_beliefs(username, project_id))
+        return _dump(
+            {
+                "open_foreshadows": (clues or {}).get("open", []),
+                "recycled_foreshadows": (clues or {}).get("recycled", []),
+                "belief_topics": (beliefs or {}).get("topics", []),
+            }
+        )
+
     return [
         StructuredTool.from_function(novel_status, name="novel_status", description=novel_status.__doc__ or ""),
         StructuredTool.from_function(novel_create, name="novel_create", description=novel_create.__doc__ or "", args_schema=_CreateArgs),
@@ -123,4 +135,5 @@ def _build_novel_tools(username: str) -> list[StructuredTool]:
         StructuredTool.from_function(novel_advance, name="novel_advance", description=novel_advance.__doc__ or "", args_schema=_ProjectArgs),
         StructuredTool.from_function(novel_reject, name="novel_reject", description=novel_reject.__doc__ or "", args_schema=_RejectArgs),
         StructuredTool.from_function(novel_chapters, name="novel_chapters", description=novel_chapters.__doc__ or "", args_schema=_ProjectArgs),
+        StructuredTool.from_function(novel_clues, name="novel_clues", description=novel_clues.__doc__ or "", args_schema=_ProjectArgs),
     ]
