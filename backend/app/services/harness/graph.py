@@ -24,6 +24,7 @@ from app.core.config import settings
 from app.services.harness.context import trim_langchain_messages
 from app.services.harness.kb_retrieve import kb_retrieve_tools
 from app.services.harness.mcp_tools import build_mcp_tools
+from app.services.harness.novel_tools import _build_novel_tools
 from app.services.harness.tools import build_builtin_tools, build_skill_tools
 from app.services.harness.web_search import web_search_tools
 
@@ -89,17 +90,22 @@ def _active_tools(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
     kb_ids: frozenset[int] | None = None,
+    username: str | None = None,
+    novel_agent: bool = False,
 ) -> list:
     """汇总内置工具（远程）+ 已发布 skill 工具 + 已发布 MCP 工具 + 联网搜索工具。
 
     tool_ids 非空时内置工具按指定 id 精确过滤（成员/Agent 按 tool_ids 绑定工具）。
     kb_ids 非空时 kb_retrieve 只检索绑定的知识库（Agent 级知识库绑定）。
+    novel_agent=True（主编 Agent）时追加专业写小说 HTTP 工具（归属校验用 username）。
     """
     tools: list = build_builtin_tools(tool_ids)
     tools.extend(build_skill_tools(enabled_skill_ids))
     tools.extend(build_mcp_tools(enabled_mcp_ids))
     tools.extend(web_search_tools())
     tools.extend(kb_retrieve_tools(kb_ids))
+    if novel_agent and username:
+        tools.extend(_build_novel_tools(username))
     return tools
 
 
@@ -109,8 +115,10 @@ def build_agent(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
     kb_ids: frozenset[int] | None = None,
+    username: str | None = None,
+    novel_agent: bool = False,
 ):
-    tools = _active_tools(tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
+    tools = _active_tools(tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids, username, novel_agent)
     llm = _build_llm(model_config).bind_tools(tools)
 
     def agent_node(state: AgentState) -> dict:
@@ -141,13 +149,22 @@ def get_agent_graph(
     enabled_skill_ids: frozenset[int] | None = None,
     enabled_mcp_ids: frozenset[int] | None = None,
     kb_ids: frozenset[int] | None = None,
+    username: str | None = None,
+    novel_agent: bool = False,
 ):
     """获取 agent 图；超过 TTL 后按需重建，从而热加载最新工具集与已发布 skill/mcp。"""
-    key = (model_config.get("model"), tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids)
+    novel_key = (username, 1) if novel_agent else None
+    key = (model_config.get("model"), tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids, novel_key)
     now = time.time()
     with _graph_lock:
         entry = _graph_cache.get(key)
         if entry is None or (now - entry[0]) > GRAPH_TTL:
-            entry = (now, build_agent(model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids))
+            entry = (
+                now,
+                build_agent(
+                    model_config, tool_ids, enabled_skill_ids, enabled_mcp_ids, kb_ids,
+                    username, novel_agent,
+                ),
+            )
             _graph_cache[key] = entry
         return entry[1]

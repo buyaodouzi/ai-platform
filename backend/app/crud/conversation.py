@@ -68,4 +68,5 @@ async def add_message(
         role=obj_in["role"],
         content=obj_in["content"],
         reasoning_content=obj_in.get("reasoning_content"),
+        message_type=obj_in.get("message_type", "text"),
     )

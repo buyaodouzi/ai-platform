@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role              TEXT NOT NULL,
     content           TEXT NOT NULL,
     reasoning_content TEXT,
+    message_type      TEXT NOT NULL DEFAULT 'text',
     created_at        REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
@@ -82,7 +83,7 @@ _CONV_COLS = (
     "reasoning_level", "mode", "agent_id", "agent_name",
     "orchestration_id", "orchestration_name", "created_at", "updated_at",
 )
-_MSG_COLS = ("id", "conversation_id", "role", "content", "reasoning_content", "created_at")
+_MSG_COLS = ("id", "conversation_id", "role", "content", "reasoning_content", "message_type", "created_at")
 
 
 def _to_dt(ts: float) -> datetime:
@@ -114,6 +115,14 @@ async def init() -> None:
     await _conn.execute("PRAGMA foreign_keys=ON")
     await _conn.executescript(_SCHEMA)
     await _conn.commit()
+    # 存量库迁移：messages.message_type（L1 章节卡片标记；CREATE IF NOT EXISTS 不改旧表）
+    cursor = await _conn.execute("PRAGMA table_info(messages)")
+    msg_cols = [r[1] for r in await cursor.fetchall()]
+    if "message_type" not in msg_cols:
+        await _conn.execute(
+            "ALTER TABLE messages ADD COLUMN message_type TEXT NOT NULL DEFAULT 'text'"
+        )
+        await _conn.commit()
 
 
 async def close() -> None:
@@ -296,10 +305,10 @@ async def copy_conversation(
     msgs = await get_messages(conversation_id)
     if msgs:
         await conn.executemany(
-            "INSERT INTO messages (conversation_id, role, content, reasoning_content, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO messages (conversation_id, role, content, reasoning_content, message_type, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
             [
-                (new_id, m["role"], m["content"], m["reasoning_content"], time.time())
+                (new_id, m["role"], m["content"], m["reasoning_content"], m.get("message_type", "text"), time.time())
                 for m in msgs
             ],
         )
@@ -335,14 +344,15 @@ async def add_message(
     role: str,
     content: str,
     reasoning_content: str | None = None,
+    message_type: str = "text",
 ) -> dict:
     """插入一条消息并回写会话 updated_at + 裁剪超限历史。"""
     conn = _get_conn()
     now = time.time()
     cursor = await conn.execute(
-        "INSERT INTO messages (conversation_id, role, content, reasoning_content, created_at) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (conversation_id, role, content, reasoning_content, now),
+        "INSERT INTO messages (conversation_id, role, content, reasoning_content, message_type, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (conversation_id, role, content, reasoning_content, message_type, now),
     )
     msg_id = cursor.lastrowid
     await conn.execute(
@@ -350,7 +360,7 @@ async def add_message(
     )
     await _prune_messages(conn, conversation_id)
     await conn.commit()
-    return _msg_dict((msg_id, conversation_id, role, content, reasoning_content, now))
+    return _msg_dict((msg_id, conversation_id, role, content, reasoning_content, message_type, now))
 
 
 # ---------- 长期记忆（滚动摘要）----------

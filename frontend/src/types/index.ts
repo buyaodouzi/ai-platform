@@ -102,6 +102,8 @@ export interface Message {
   role: MessageRole
   content: string
   reasoning_content?: string | null
+  /** L1 章节卡片标记：novel_chapter = 小说章节正文（前端渲染章节卡片） */
+  message_type?: string | null
   elapsed_ms?: number
   tool_calls?: ToolCall[]
   /** 乐观添加的用户消息存完整 data URL（用于前端回显）；后端契约是裸 base64，发送时由 store 剥离前缀 */

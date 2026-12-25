@@ -25,6 +25,7 @@ class MessageOut(MessageBase):
     id: int
     conversation_id: int
     reasoning_content: str | None = None
+    message_type: str | None = None
     created_at: datetime
 
 

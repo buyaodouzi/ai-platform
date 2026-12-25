@@ -165,6 +165,10 @@ async def chat(
             model_config = await quota.resolve_model(current_user.username, effective_model) or {}
             if bound_agent is not None and bound_agent.get("temperature") is not None:
                 model_config["temperature"] = bound_agent["temperature"]
+            # 专业写小说主编：注入小说 HTTP 工具（归属校验按当前用户 username）
+            novel_agent = bool(
+                bound_agent is not None and (bound_agent.get("name") or "") == "专业写小说"
+            )
 
             # 埋点：llm span（覆盖整段 Agent 推理循环）
             llm_span = tracing.Span(
@@ -186,6 +190,8 @@ async def chat(
                     tool_ids=tool_ids,
                     kb_ids=kb_ids,
                     thread_id=str(conversation_id),
+                    username=current_user.username,
+                    novel_agent=novel_agent,
                 ):
                     if isinstance(chunk, AIMessageChunk):
                         if chunk.content:
@@ -247,12 +253,17 @@ async def chat(
                     total_completion,
                 )
 
-            # 3. 落库助手消息
+            # 3. 落库助手消息（小说 Agent 产出章节正文 → message_type=novel_chapter，前端渲染章节卡片）
             full_answer = "".join(answer_parts) or error or ""
+            message_type = "text"
+            if novel_agent and len(full_answer) >= 300 and any(
+                name.startswith("novel_run_stage") for name in seen_tools
+            ):
+                message_type = "novel_chapter"
             assistant_msg = await conversation_crud.add_message(
                 db,
                 conversation_id=conversation_id,
-                obj_in={"role": "assistant", "content": full_answer},
+                obj_in={"role": "assistant", "content": full_answer, "message_type": message_type},
             )
             yield _sse(
                 {

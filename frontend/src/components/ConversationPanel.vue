@@ -50,8 +50,23 @@
             </div>
           </div>
 
-          <!-- 最终回答 -->
-          <div class="bubble-content">{{ m.content }}</div>
+          <!-- 最终回答：小说章节渲染为章节卡片（L1），其余为普通气泡 -->
+          <div
+            v-if="m.message_type === 'novel_chapter'"
+            class="chapter-card"
+          >
+            <div class="chapter-header" @click="toggleChapter(m.id)">
+              <el-icon class="reasoning-arrow">
+                <ArrowDown v-if="!isChapterExpanded(m.id)" />
+                <ArrowUp v-else />
+              </el-icon>
+              <span>📖 章节内容（{{ m.content.length }} 字）</span>
+            </div>
+            <div v-if="isChapterExpanded(m.id)" class="chapter-body">
+              {{ m.content }}
+            </div>
+          </div>
+          <div v-else class="bubble-content">{{ m.content }}</div>
 
           <!-- 用户上传的图片 -->
           <img
@@ -250,6 +265,21 @@ function toggleReasoning(id: number) {
 
 function isReasoningExpanded(id: number) {
   return expandedReasoning.value.has(id)
+}
+
+// ---- 章节卡片折叠状态（L1：小说章节正文默认折叠，点击展开） ----
+const expandedChapter = ref<Set<number>>(new Set())
+
+function toggleChapter(id: number) {
+  if (expandedChapter.value.has(id)) {
+    expandedChapter.value.delete(id)
+  } else {
+    expandedChapter.value.add(id)
+  }
+}
+
+function isChapterExpanded(id: number) {
+  return expandedChapter.value.has(id)
 }
 
 function formatElapsed(ms: number) {
@@ -565,6 +595,40 @@ onMounted(async () => {
   margin-top: 4px;
   font-size: 11px;
   color: var(--el-text-color-placeholder);
+}
+
+/* L1 章节卡片 */
+.chapter-card {
+  border: 1px solid var(--el-color-primary-light-7);
+  border-left: 3px solid var(--el-color-primary);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--el-bg-color);
+}
+.chapter-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  user-select: none;
+}
+.chapter-header:hover {
+  background: var(--el-color-primary-light-9);
+}
+.chapter-body {
+  padding: 8px 12px;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--el-text-color-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-top: 1px solid var(--el-border-color-lighter);
+  max-height: 480px;
+  overflow-y: auto;
 }
 
 /* 下：输入框 */
