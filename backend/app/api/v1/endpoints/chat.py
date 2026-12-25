@@ -54,6 +54,11 @@ async def chat(
     if conv is None or conv["user_id"] != current_user.id:
         raise HTTPException(status_code=404, detail="会话不存在")
 
+    # 智能体模式：从管理后台拉取绑定的 Agent 配置（system_prompt/温度/模型/工具/知识库）
+    bound_agent = None
+    if conv.get("mode") == "agent" and conv.get("agent_id"):
+        bound_agent = await quota.get_agent(conv["agent_id"])
+
     # 多模态：图片先经视觉模型理解成文字，再进入对话（无图/失败时原样返回文本）
     effective_content = await vision.build_user_content(payload.content, payload.image_base64)
 
@@ -72,26 +77,34 @@ async def chat(
     ]
     lc_messages = harness_agent.to_langchain_messages(history)
 
-    # 当前用户「已安装且启用」的 skill / mcp id 集合（按用户过滤工具）
-    enabled_rows = (
-        await db.execute(
-            select(UserSkill).where(
-                UserSkill.user_id == current_user.id,
-                UserSkill.enabled.is_(True),
+    # 工具范围：智能体模式用 Agent 绑定的 skill/mcp/tool/kb；否则用当前用户已启用的
+    if bound_agent is not None:
+        enabled_skill_ids = frozenset(bound_agent.get("skill_ids") or [])
+        enabled_mcp_ids = frozenset(bound_agent.get("mcp_ids") or [])
+        tool_ids = frozenset(bound_agent.get("tool_ids") or [])
+        kb_ids = frozenset(bound_agent.get("kb_ids") or [])
+    else:
+        enabled_rows = (
+            await db.execute(
+                select(UserSkill).where(
+                    UserSkill.user_id == current_user.id,
+                    UserSkill.enabled.is_(True),
+                )
             )
-        )
-    ).scalars().all()
-    enabled_skill_ids = frozenset(us.skill_id for us in enabled_rows)
+        ).scalars().all()
+        enabled_skill_ids = frozenset(us.skill_id for us in enabled_rows)
 
-    enabled_mcp_rows = (
-        await db.execute(
-            select(UserMcp).where(
-                UserMcp.user_id == current_user.id,
-                UserMcp.enabled.is_(True),
+        enabled_mcp_rows = (
+            await db.execute(
+                select(UserMcp).where(
+                    UserMcp.user_id == current_user.id,
+                    UserMcp.enabled.is_(True),
+                )
             )
-        )
-    ).scalars().all()
-    enabled_mcp_ids = frozenset(um.mcp_id for um in enabled_mcp_rows)
+        ).scalars().all()
+        enabled_mcp_ids = frozenset(um.mcp_id for um in enabled_mcp_rows)
+        tool_ids = None
+        kb_ids = None
 
     # 埋点：根 span（请求级）
     trace_id = tracing.new_trace_id()
@@ -121,7 +134,10 @@ async def chat(
                 yield _sse({"type": "error", "content": "额度不足"})
                 return
 
-            # 长期记忆：滚动摘要 + 语义召回（作为 system 消息前置）
+            # system 前缀：智能体模式先放 Agent 系统提示，再放长期记忆
+            system_prefix: list = []
+            if bound_agent is not None and bound_agent.get("system_prompt"):
+                system_prefix.append(SystemMessage(content=bound_agent["system_prompt"]))
             memory_text = await memory.memory_context(
                 conversation_id,
                 current_user.id,
@@ -129,14 +145,17 @@ async def chat(
                 conv["model"],
                 effective_content,
             )
-            final_lc = lc_messages
             if memory_text:
-                final_lc = [SystemMessage(content=memory_text)] + lc_messages
+                system_prefix.append(SystemMessage(content=memory_text))
+            final_lc = system_prefix + lc_messages
 
-            # 模型路由：按查询复杂度选模型（便宜/强模型）
-            effective_model = await model_router.route_model(
-                current_user.username, conv["model"], effective_content
-            )
+            # 模型：智能体模式用 Agent 绑定模型（跳过路由）；否则按查询复杂度路由
+            if bound_agent is not None and bound_agent.get("model"):
+                effective_model = bound_agent["model"]
+            else:
+                effective_model = await model_router.route_model(
+                    current_user.username, conv["model"], effective_content
+                )
 
             answer_parts: list[str] = []
             error: str | None = None
@@ -144,6 +163,8 @@ async def chat(
             total_prompt = 0
             total_completion = 0
             model_config = await quota.resolve_model(current_user.username, effective_model) or {}
+            if bound_agent is not None and bound_agent.get("temperature") is not None:
+                model_config["temperature"] = bound_agent["temperature"]
 
             # 埋点：llm span（覆盖整段 Agent 推理循环）
             llm_span = tracing.Span(
@@ -162,6 +183,8 @@ async def chat(
                     model_config,
                     enabled_skill_ids,
                     enabled_mcp_ids,
+                    tool_ids=tool_ids,
+                    kb_ids=kb_ids,
                     thread_id=str(conversation_id),
                 ):
                     if isinstance(chunk, AIMessageChunk):
