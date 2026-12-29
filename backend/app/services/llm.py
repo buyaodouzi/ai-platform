@@ -41,6 +41,12 @@ async def _resolve(username: str, model: str) -> dict:
     }
 
 
+def _auth_headers(cfg: dict) -> dict:
+    """本地模型（Ollama）无 api_key 时不带 Authorization 头，避免非法空 Bearer。"""
+    key = cfg.get("api_key") or ""
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
 async def chat(
     username: str,
     model: str,
@@ -54,7 +60,7 @@ async def chat(
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(
             url,
-            headers={"Authorization": f"Bearer {cfg['api_key']}"},
+            headers=_auth_headers(cfg),
             json={
                 "model": model,
                 "messages": messages,
@@ -81,7 +87,7 @@ async def chat_with_usage(
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         resp = await client.post(
             url,
-            headers={"Authorization": f"Bearer {cfg['api_key']}"},
+            headers=_auth_headers(cfg),
             json={
                 "model": model,
                 "messages": messages,
@@ -115,7 +121,7 @@ async def chat_stream(
         async with client.stream(
             "POST",
             url,
-            headers={"Authorization": f"Bearer {cfg['api_key']}"},
+            headers=_auth_headers(cfg),
             json={
                 "model": model,
                 "messages": messages,

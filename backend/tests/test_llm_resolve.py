@@ -38,3 +38,14 @@ def test_resolve_none_falls_back_to_deepseek(monkeypatch):
     assert cfg["provider"] == "deepseek"
     assert cfg["model"] == "qwen3:32b"
     assert cfg["api_key"] == llm.settings.deepseek_api_key
+
+
+def test_auth_headers_empty_key():
+    """无 api_key（Ollama）→ 空 headers，不生成非法 'Bearer '。"""
+    assert llm._auth_headers({"api_key": ""}) == {}
+    assert llm._auth_headers({"api_key": None}) == {}
+
+
+def test_auth_headers_with_key():
+    assert llm._auth_headers({"api_key": "sk-ok"}) == {"Authorization": "Bearer sk-ok"}
+
