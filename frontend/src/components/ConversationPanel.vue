@@ -189,7 +189,7 @@
           :loading="sending"
           @click="onSend"
         >
-          <el-icon><Promotion /></el-icon>
+          <el-icon v-if="!sending"><Promotion /></el-icon>
         </el-button>
       </div>
     </div>
