@@ -22,11 +22,16 @@ def _effort(reasoning_level: str) -> str:
 
 
 async def _resolve(username: str, model: str) -> dict:
-    """解析模型配置：优先管理后台配置，失败回退到 DeepSeek。"""
+    """解析模型配置：优先管理后台配置，失败回退到 DeepSeek。
+
+    注意：本地模型（Ollama 等）无 api_key，不能因为缺 key 就回退；
+    只要 api_base 存在即认为配置可用（api_key 缺省为空串）。
+    """
     from app.services import quota
 
     cfg = await quota.resolve_model(username, model)
-    if cfg and cfg.get("api_base") and cfg.get("api_key"):
+    if cfg and cfg.get("api_base"):
+        cfg.setdefault("api_key", "")
         return cfg
     return {
         "provider": "deepseek",
