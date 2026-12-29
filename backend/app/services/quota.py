@@ -38,12 +38,13 @@ async def list_models(username: str) -> list[str]:
     return []
 
 
-async def list_agents() -> list[dict]:
-    """获取管理后台已启用的 agent 列表；失败返回空列表。"""
+async def list_agents(username: str | None = None) -> list[dict]:
+    """获取管理后台已启用的 agent 列表（按用户名过滤已分配）；失败返回空列表。"""
     url = f"{_AGENT_KB_BASE_URL}/agents"
+    params = {"username": username} if username else None
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            resp = await client.get(url, headers=_headers())
+            resp = await client.get(url, params=params, headers=_headers())
         if resp.status_code == 200:
             return [a for a in resp.json() if a.get("enabled") == 1]
     except Exception:
