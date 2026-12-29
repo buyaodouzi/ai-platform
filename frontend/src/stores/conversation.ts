@@ -41,6 +41,35 @@ export const useConversationStore = defineStore('conversation', () => {
   let loaded = false
   let loadPromise: Promise<void> | null = null
 
+  // 记住上次打开的会话，刷新后自动恢复
+  const LAST_CONV_KEY = 'ai_platform_last_conversation_id'
+
+  function readLastConvId(): number | null {
+    try {
+      const v = localStorage.getItem(LAST_CONV_KEY)
+      const n = v ? Number(v) : NaN
+      return Number.isFinite(n) && n > 0 ? n : null
+    } catch {
+      return null
+    }
+  }
+
+  function writeLastConvId(id: number) {
+    try {
+      localStorage.setItem(LAST_CONV_KEY, String(id))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function clearLastConvId() {
+    try {
+      localStorage.removeItem(LAST_CONV_KEY)
+    } catch {
+      /* ignore */
+    }
+  }
+
   async function fetchConversations(search?: string) {
     conversations.value = await listConversations(search)
   }
@@ -67,10 +96,15 @@ export const useConversationStore = defineStore('conversation', () => {
     await loadPromise
   }
 
-  // 默认打开「第一个有会话的工作区」的第一个会话；
-  // 若靠前的工作区没有任何会话，则按工作区顺序顺位向后找
+  // 优先恢复上次打开的会话（若仍存在），否则回退到
+  // 「第一个有会话的工作区」的第一个会话
   async function loadInitialConversation() {
     if (current.value) return
+    const lastId = readLastConvId()
+    if (lastId != null && conversations.value.some((c) => c.id === lastId)) {
+      await openConversation(lastId)
+      return
+    }
     for (const ws of workspaces.value) {
       const conv = conversations.value.find((c) => c.workspace_id === ws.id)
       if (conv) {
@@ -94,6 +128,7 @@ export const useConversationStore = defineStore('conversation', () => {
       const conv = await getConversation(id)
       current.value = conv
       messages.value = conv.messages ?? []
+      writeLastConvId(id)
     } finally {
       loading.value = false
     }
@@ -119,6 +154,7 @@ export const useConversationStore = defineStore('conversation', () => {
     })
     current.value = conv
     messages.value = []
+    writeLastConvId(conv.id)
     await fetchConversations()
     return conv
   }
@@ -254,6 +290,7 @@ export const useConversationStore = defineStore('conversation', () => {
     if (current.value?.id === id) {
       current.value = null
       messages.value = []
+      clearLastConvId()
     }
     await fetchConversations()
   }
