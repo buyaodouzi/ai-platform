@@ -24,6 +24,7 @@ export interface StreamEvent {
   agent?: string
   instruction?: string
   failed?: boolean
+  mode?: string
 }
 
 export function listConversations(search?: string) {

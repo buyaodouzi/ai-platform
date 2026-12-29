@@ -21,13 +21,18 @@ KB_SERVICE_API_KEY = os.getenv("KB_SERVICE_API_KEY", "kb-internal-9f8e7d6c5b4a")
 _HEADERS = {"Authorization": f"Bearer {KB_SERVICE_API_KEY}"}
 _TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
-_PLAN_PROMPT = """你是多 Agent 编排的主管。根据用户需求，把任务拆解成若干子任务，并分派给下面的子 Agent。
+_PLAN_PROMPT = """你是「专业写小说」主编。先判断用户意图，再决定如何响应。只输出 JSON，不要其他文字。
+
+意图（mode）三选一：
+- chat：普通闲聊、问候、或与小说创作无关的通用问题（天气、写代码、翻译等）→ 直接回答（reply 填答案），steps 为空数组
+- research：需要联网调研来帮助确定小说方向/题材/设定/参考作品/市场 → 拆解成调研子任务并分派给「调研分析师」（reply 留空）
+- novel：用户已明确要创作/推进小说、或对小说项目提修改要求 → 拆解成小说创作环节子任务分派（reply 留空）
+
+输出格式：
+{{"mode": "chat", "reply": "", "steps": [{{"agent_id": 1, "instruction": "子任务描述"}}]}}
 
 子 Agent 列表（id/名称/简介）：
 {members}
-
-请只输出 JSON，不要其他文字，格式：
-{{"steps": [{{"agent_id": 1, "instruction": "子任务描述"}}]}}
 
 用户需求：{user_request}
 """
@@ -74,29 +79,35 @@ def _find_member(members: list[dict], agent_id: int) -> dict | None:
     return None
 
 
-def _parse_plan(raw: str) -> list[dict]:
-    """从主管输出中提取 steps 列表，兼容裸 JSON 与 ```json 代码块。"""
+def _parse_plan(raw: str) -> dict:
+    """从主管输出中提取 {mode, reply, steps}，兼容裸 JSON 与 ```json 代码块。"""
+    empty = {"mode": "novel", "reply": "", "steps": []}
     if not raw:
-        return []
+        return empty
+    data: dict | None = None
     try:
-        data = json.loads(raw)
-        if isinstance(data, dict) and isinstance(data.get("steps"), list):
-            return data["steps"]
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            data = parsed
     except Exception:
         pass
-    m = re.search(r"```json\s*(\{.*?\})\s*```", raw, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(1)).get("steps", [])
-        except Exception:
-            pass
-    m = re.search(r"\{.*\}", raw, re.DOTALL)
-    if m:
-        try:
-            return json.loads(m.group(0)).get("steps", [])
-        except Exception:
-            pass
-    return []
+    if data is None:
+        m = re.search(r"```json\s*(\{.*?\})\s*```", raw, re.DOTALL) or re.search(r"\{.*\}", raw, re.DOTALL)
+        if m:
+            try:
+                data = json.loads(m.group(1))
+            except Exception:
+                pass
+    if not isinstance(data, dict):
+        return empty
+    mode = data.get("mode")
+    if mode not in ("chat", "research", "novel"):
+        mode = "novel"
+    reply = (data.get("reply") or "").strip() if mode == "chat" else ""
+    steps = data.get("steps")
+    if not isinstance(steps, list):
+        steps = []
+    return {"mode": mode, "reply": reply, "steps": steps}
 
 
 async def _consume(username: str, model: str, usage: dict) -> float:
@@ -109,7 +120,7 @@ async def _consume(username: str, model: str, usage: dict) -> float:
     )
 
 
-async def _plan(username: str, model: str, members: list[dict], user_request: str) -> tuple[list[dict], dict]:
+async def _plan(username: str, model: str, members: list[dict], user_request: str) -> tuple[dict, dict]:
     member_desc = "\n".join(
         f"- id={m['agent']['id']} name={m['agent']['name']} desc={m['agent'].get('description') or ''}"
         for m in members
@@ -178,17 +189,25 @@ async def run_supervisor(username: str, orch: dict, user_request: str):
     def _over_budget() -> bool:
         return budget > 0 and total_points >= budget
 
-    # 1. 主管拆解
+    # 1. 主管拆解 + 意图路由（chat 直接答 / research 联网调研 / novel 小说环节）
     plan, usage = await _plan(username, sup_model, members, user_request)
     total_points += await _consume(username, sup_model, usage)
-    yield "plan", {"steps": plan}
+    mode = plan["mode"]
+    steps = plan["steps"]
+    yield "plan", {"steps": steps, "mode": mode}
     if _over_budget():
         yield "budget_exceeded", {"total_points": total_points, "budget": budget}
         return
 
+    # 普通对话：直接回答，不派发子 Agent，也不走人机审批
+    if mode == "chat":
+        reply = plan["reply"] or "（未能理解你的意思，请换个说法再试）"
+        yield "final", {"content": reply, "total_points": total_points, "requires_review": False}
+        return
+
     # 2. 成员执行（并行：无依赖 worker 同时跑，降延迟）
     steps_info: list[tuple] = []
-    for i, step in enumerate(plan):
+    for i, step in enumerate(steps):
         member = _find_member(members, step.get("agent_id"))
         instruction = step.get("instruction") or ""
         if member is None:
@@ -231,7 +250,9 @@ async def run_supervisor(username: str, orch: dict, user_request: str):
     # 3. 汇总
     final, usage = await _aggregate(username, sup_model, user_request, results)
     total_points += await _consume(username, sup_model, usage)
-    yield "final", {"content": final, "total_points": total_points}
+    # 只有小说创作模式走人机审批；普通对话/联网调研直接返回
+    requires_review = mode == "novel" and bool(orch.get("human_review"))
+    yield "final", {"content": final, "total_points": total_points, "requires_review": requires_review}
 
 
 async def record_run(orch_id: int, run: dict) -> None:

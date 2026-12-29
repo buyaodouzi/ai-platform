@@ -73,6 +73,7 @@ async def orchestrate(
         steps: list[dict] = []
         final_text: str | None = None
         total_points: float = 0.0
+        requires_review: bool = bool(orch.get("human_review"))
         error: str | None = None
 
         try:
@@ -81,7 +82,7 @@ async def orchestrate(
             ):
                 if event == "plan":
                     plan = data["steps"]
-                    yield _sse({"type": "plan", "steps": data["steps"]})
+                    yield _sse({"type": "plan", "steps": data["steps"], "mode": data.get("mode", "novel")})
                 elif event == "step_start":
                     steps.append({
                         "step_no": data["step"],
@@ -101,6 +102,7 @@ async def orchestrate(
                 elif event == "final":
                     final_text = data["content"]
                     total_points = data.get("total_points", total_points)
+                    requires_review = bool(data.get("requires_review", requires_review))
                 elif event == "budget_exceeded":
                     total_points = data.get("total_points", total_points)
                     budget = data.get("budget", 0)
@@ -112,8 +114,7 @@ async def orchestrate(
             yield _sse({"type": "error", "content": error})
 
         latency = int((time.monotonic() - start) * 1000)
-        human_review = bool(orch.get("human_review"))
-        status = "failed" if error else ("interrupted" if (final_text and human_review) else "success")
+        status = "failed" if error else ("interrupted" if (final_text and requires_review) else "success")
         # 回写运行记录（plan + 每步 trace + 输出 + 状态 + 积分），打通可观测
         await orch_svc.record_run(conv["orchestration_id"], {
             "conversation_id": conversation_id,
@@ -130,7 +131,7 @@ async def orchestrate(
 
         if error or not final_text:
             return
-        if human_review:
+        if requires_review:
             await sqlite_store.set_pending(conversation_id, final_text)
             yield _sse({"type": "approval_request", "content": final_text})
         else:

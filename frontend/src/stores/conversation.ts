@@ -192,12 +192,17 @@ export const useConversationStore = defineStore('conversation', () => {
     if (current.value.mode === 'orchestration') {
       await streamOrchestrate(convId, content, (event) => {
         if (event.type === 'plan') {
-          const steps = event.steps ?? []
-          let text = `📋 主管拆解为 ${steps.length} 步\n`
-          steps.forEach((s, i) => {
-            text += `${i + 1}. ${s.instruction}\n`
-          })
-          messages.value[assistantIdx].content = text
+          if (event.mode === 'chat') {
+            // 普通对话：不显示「拆解 N 步」横幅，等 done 直接落最终回答
+            messages.value[assistantIdx].content = ''
+          } else {
+            const steps = event.steps ?? []
+            let text = `📋 主管拆解为 ${steps.length} 步\n`
+            steps.forEach((s, i) => {
+              text += `${i + 1}. ${s.instruction}\n`
+            })
+            messages.value[assistantIdx].content = text
+          }
         } else if (event.type === 'step_start') {
           messages.value[assistantIdx].content += `\n🔧 步骤${event.step}：${event.agent} 执行中…\n`
         } else if (event.type === 'step_done') {
