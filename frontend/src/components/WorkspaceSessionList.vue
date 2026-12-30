@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="wsm">
     <!-- 工具栏 -->
     <div class="wsm-toolbar">
@@ -40,7 +40,7 @@
           @click="store.openConversation(c.id)"
         >
           <span class="r-title">{{ c.title }}</span>
-          <el-tag size="small" type="info">{{ c.model }}</el-tag>
+          <el-tag size="small" type="info">{{ typeLabel(c) }}</el-tag>
         </div>
       </div>
     </div>
@@ -77,7 +77,7 @@
             @click="store.openConversation(c.id)"
           >
             <span class="c-title">{{ c.title }}</span>
-            <el-tag size="small" type="info">{{ c.model }}</el-tag>
+            <el-tag size="small" type="info">{{ typeLabel(c) }}</el-tag>
             <div class="c-ops" @click.stop>
               <el-button link size="small" @click="onCopy(c)">复制</el-button>
               <el-button link size="small" @click="openMoveDialog(c)">移动</el-button>
@@ -157,6 +157,13 @@ import { useConversationStore } from '@/stores/conversation'
 import type { Conversation, Workspace } from '@/types'
 
 const store = useConversationStore()
+
+// 会话列表标签：智能体/编排显示对应名称，否则显示模型名
+function typeLabel(c: Conversation): string {
+  if (c.mode === 'agent') return `🤖 ${c.agent_name || '智能体'}`
+  if (c.mode === 'orchestration') return `🧩 ${c.orchestration_name || '编排'}`
+  return c.model
+}
 
 const search = ref('')
 // 搜索结果独立存放：不再覆盖 store.conversations，避免污染工作区列表
