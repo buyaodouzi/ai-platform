@@ -27,7 +27,7 @@
               </el-icon>
               <span>{{ m.content ? '思考过程' : '思考中…' }}</span>
             </div>
-            <div v-if="isReasoningExpanded(m.id)" class="reasoning-body">
+            <div v-if="isReasoningExpanded(m.id) || !m.content" class="reasoning-body">
               {{ m.reasoning_content }}
             </div>
           </div>
@@ -66,7 +66,10 @@
               {{ m.content }}
             </div>
           </div>
-          <div v-else class="bubble-content">{{ m.content }}</div>
+          <div v-else-if="m.role === 'assistant' && !m.content && !m.reasoning_content && !m.tool_calls?.length" class="typing-indicator">
+            <i></i><i></i><i></i>
+          </div>
+          <div v-else-if="m.content" class="bubble-content">{{ m.content }}</div>
 
           <!-- 用户上传的图片 -->
           <img
@@ -78,7 +81,7 @@
 
           <!-- 用时 -->
           <div v-if="m.elapsed_ms" class="elapsed">
-            用时 {{ formatElapsed(m.elapsed_ms) }}
+            ✅ 已完成，用时 {{ formatElapsed(m.elapsed_ms) }}
           </div>
         </div>
       </div>
@@ -400,12 +403,15 @@ async function onReasoningChange(val: string) {
 }
 
 async function onSend() {
-  if (!draft.value.trim() && !imageDataUrl.value) return
+  const content = draft.value.trim()
+  const img = imageDataUrl.value || null
+  if (!content && !img) return
   sending.value = true
+  // 立即清空输入框与图片，避免等待整段回复结束才清空
+  draft.value = ''
+  imageDataUrl.value = ''
   try {
-    await store.send(draft.value.trim(), imageDataUrl.value || null)
-    draft.value = ''
-    imageDataUrl.value = ''
+    await store.send(content, img)
   } finally {
     sending.value = false
   }
@@ -497,6 +503,38 @@ onMounted(async () => {
 }
 .bubble-content {
   white-space: pre-wrap;
+}
+/* 正在回复的动态点 */
+.typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+}
+.typing-indicator i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--el-text-color-secondary);
+  animation: typing-bounce 1.2s infinite ease-in-out;
+}
+.typing-indicator i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing-indicator i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
 }
 .message-image {
   display: block;

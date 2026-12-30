@@ -189,38 +189,48 @@ export const useConversationStore = defineStore('conversation', () => {
     })
 
     // 编排模式：主管拆解 → 成员执行 → 汇总（可能触发人机审批）
+    // 主管拆解与步骤执行过程写入 reasoning_content（可折叠的「思考过程」），
+    // 最终回答写入 content，与 deepseek harness 的思考/回答交互一致
     if (current.value.mode === 'orchestration') {
       await streamOrchestrate(convId, content, (event) => {
+        const msg = messages.value[assistantIdx]
         if (event.type === 'plan') {
           if (event.mode === 'chat') {
-            // 普通对话：不显示「拆解 N 步」横幅，等 done 直接落最终回答
-            messages.value[assistantIdx].content = ''
+            // 普通对话：无拆解，等 done 直接落最终回答
+            msg.content = ''
           } else {
             const steps = event.steps ?? []
-            let text = `📋 主管拆解为 ${steps.length} 步\n`
+            let text = `主管拆解为 ${steps.length} 步：\n`
             steps.forEach((s, i) => {
               text += `${i + 1}. ${s.instruction}\n`
             })
-            messages.value[assistantIdx].content = text
+            msg.reasoning_content = text
+            msg.content = ''
           }
         } else if (event.type === 'step_start') {
-          messages.value[assistantIdx].content += `\n🔧 步骤${event.step}：${event.agent} 执行中…\n`
+          msg.reasoning_content =
+            (msg.reasoning_content ?? '') +
+            `\n🔧 步骤${event.step}：${event.agent} 执行中…`
         } else if (event.type === 'step_done') {
-          messages.value[assistantIdx].content += event.failed
-            ? `⚠️ 步骤${event.step} 失败（已降级，主管补位）\n`
-            : `✅ 步骤${event.step} 完成\n`
+          msg.reasoning_content =
+            (msg.reasoning_content ?? '') +
+            (event.failed
+              ? `\n⚠️ 步骤${event.step} 失败（已降级，主管补位）`
+              : `\n✅ 步骤${event.step} 完成`)
         } else if (event.type === 'approval_request') {
           pendingApproval.value = true
-          messages.value[assistantIdx].content = event.content ?? ''
-          messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
+          msg.content = event.content ?? ''
+          msg.elapsed_ms = Date.now() - startTime
         } else if (event.type === 'done') {
+          const reasoning = msg.reasoning_content
           if (event.message) {
             messages.value[assistantIdx] = event.message
+            if (reasoning) messages.value[assistantIdx].reasoning_content = reasoning
           }
           messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
         } else if (event.type === 'error') {
-          messages.value[assistantIdx].content = event.content ?? '编排执行失败'
-          messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
+          msg.content = event.content ?? '编排执行失败'
+          msg.elapsed_ms = Date.now() - startTime
         }
       })
       return
@@ -250,9 +260,13 @@ export const useConversationStore = defineStore('conversation', () => {
         if (event.message) {
           // 后端消息不含 tool_calls（不落库），保留流式期间积累的记录
           const existingCalls = messages.value[assistantIdx].tool_calls
+          const existingReasoning = messages.value[assistantIdx].reasoning_content
           messages.value[assistantIdx] = event.message
           if (existingCalls) {
             messages.value[assistantIdx].tool_calls = existingCalls
+          }
+          if (existingReasoning) {
+            messages.value[assistantIdx].reasoning_content = existingReasoning
           }
         }
         messages.value[assistantIdx].elapsed_ms = Date.now() - startTime
